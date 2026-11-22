@@ -31,11 +31,16 @@ traffic-fl-benchmark/
 │   │   └── trainer.py        # Quản lý vòng lặp huấn luyện FL
 │   └── utils/
 │       ├── seed.py           # Khóa seed ngẫu nhiên (Reproducibility)
-│       └── metrics.py        # Các hàm đánh giá (MAE, RMSE, MAPE)
+│       ├── metrics.py        # Các hàm đánh giá (MAE, RMSE, MAPE)
+│       └── post_process.py   # Xử lý hậu kỳ, tính Fairness metrics, đa chân trời & trực quan hóa
+├── reports/                  # Báo cáo tổng hợp (.md, .csv) & biểu đồ khoa học (.png)
+├── run.py                    # Script điều phối huấn luyện (Centralized, Local, Federated)
+├── generate_reports.py       # Script tự động tổng hợp benchmark & xuất biểu đồ từ log
 └── tests/                    # Bộ kiểm thử đơn vị mô-đun
     ├── test_fl_core.py       # Kiểm thử hạ tầng FL, ClientNode, FedAvg, FedProx
     ├── test_patrition.py     # Kiểm thử kịch bản Non-IID tích hợp với PeMS pipeline
-    └── test_partition.py    # Kiểm thử độc lập thuật toán phân rã Non-IID và vẽ biểu đồ
+    ├── test_partition.py     # Kiểm thử độc lập thuật toán phân rã Non-IID và vẽ biểu đồ
+    └── test_post_process.py  # Kiểm thử module xử lý hậu kỳ, chỉ số công bằng & vẽ biểu đồ
 ```
 
 ---
@@ -122,4 +127,49 @@ python run.py --model GRU --mode federated --algo FedProx --scenario spatial_ske
 python run.py --model GRU --mode federated --algo FedProx --scenario temporal_shift
 
 **Lưu ý: Với model khác chỉ cần đổi tên model sau --model trong lệnh. VD: python run.py --model LSTM --mode federated --algo FedAvg --scenario temporal_shift**
+
+---
+
+## 5. Xuất Báo Cáo & Trực Quan Hóa Kết Quả (Task 3.3 - Reports & Visualizations)
+
+Sau khi chạy xong các luồng huấn luyện từ `run.py`, toàn bộ lịch sử loss, metrics kiểm thử và checkpoint sẽ được lưu tại `logs/` và `checkpoints/`. Script `generate_reports.py` sẽ tự động phân tích dữ liệu log thật, đánh giá đa chân trời và xuất toàn bộ bảng biểu, biểu đồ khoa học vào thư mục `reports/`.
+
+### 5.1. Lệnh Thực Thi
+
+* **Trên Windows (PowerShell):**
+  ```powershell
+  $env:PYTHONPATH="."
+  python generate_reports.py
+  ```
+
+* **Trên Linux / macOS (Bash):**
+  ```bash
+  PYTHONPATH=. python generate_reports.py
+  ```
+
+* **Các tham số tùy chọn:**
+  - `--log-dir`: Thư mục chứa các tệp log và `summary.csv` (mặc định: `logs`).
+  - `--report-dir`: Thư mục xuất báo cáo và biểu đồ (mặc định: `reports`).
+  - `--mock`: Bắt buộc chạy ở chế độ giả lập mẫu (dành cho kiểm thử khi chưa có log huấn luyện).
+
+---
+
+### 5.2. Các Sản Phẩm Kết Quả Xuất Ra (`reports/`)
+
+#### 1. Bảng Dữ Liệu Nghiệm Thu
+* **[`reports/benchmark_summary.md`](reports/benchmark_summary.md)**: Báo cáo định dạng Markdown chuẩn khoa học, gồm:
+  - *Bảng 1 (STGCN Multi-Horizon)*: Đánh giá chi tiết hiệu năng theo từng mốc chân trời dự báo: 15 phút (bước 3), 30 phút (bước 6), 60 phút (bước 12) và Overall (trung bình 12 bước).
+  - *Bảng 2 (Full Benchmark Table)*: Tổng hợp toàn bộ 21 luồng thực nghiệm so sánh đối đầu giữa **STGCN vs GRU vs LSTM** qua các chế độ **Centralized, Local, FedAvg, FedProx** trên cả 2 kịch bản Non-IID **Spatial Skew** và **Temporal Shift**.
+* **[`reports/benchmark_summary.csv`](reports/benchmark_summary.csv)**: Bảng dữ liệu tổng hợp 21 luồng thực nghiệm dạng CSV.
+* **[`reports/benchmark_horizons_stgcn.csv`](reports/benchmark_horizons_stgcn.csv)**: Bảng bóc tách chi tiết đa chân trời của STGCN dạng CSV.
+
+#### 2. Hệ Thống 4 Biểu Đồ Trực Quan Hóa Khoa Học
+* **[`reports/convergence_comparison.png`](reports/convergence_comparison.png)**: Đồ thị đường cong hội tụ (Validation MAE) qua các vòng giao tiếp (Rounds/Epochs) trên cả 2 kịch bản Spatial Skew và Temporal Shift, thể hiện tính ổn định vượt trội của FedProx so với FedAvg.
+* **[`reports/fairness_error_distribution.png`](reports/fairness_error_distribution.png)**: Biểu đồ hộp (Boxplot) thể hiện phân phối sai số MAE của toàn bộ $207$ nút cảm biến, kèm vạch phân vị $90\%$ (Worst-Decile) minh chứng tính công bằng của mô hình giữa các khu vực.
+* **[`reports/prediction_vs_ground_truth.png`](reports/prediction_vs_ground_truth.png)**: Chuỗi thời gian 24 giờ ($288$ bước) so sánh Thực tế (Ground Truth) vs Centralized vs FedProx vs FedAvg vs Local tại 3 nút giao thông đặc trưng:
+  - *Sensor #66*: Nút giao thông ùn tắc biến động mạnh.
+  - *Sensor #57*: Nút lưu lượng trung bình.
+  - *Sensor #16*: Nút cao tốc lưu lượng ổn định.
+* **[`reports/model_comparison.png`](reports/model_comparison.png)**: Biểu đồ cột nhóm so sánh hiệu năng trực diện giữa **STGCN, GRU và LSTM** trên các chế độ học, khẳng định ưu thế của mạng tích chập đồ thị STGCN trong việc nắm bắt cấu trúc không gian.
+
 

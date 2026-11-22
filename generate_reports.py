@@ -1,132 +1,592 @@
+"""generate_reports.py
+Task 3.3: Module Xuất Báo Cáo & Trực Quan Hóa Kết Quả Benchmark Trên Log Thực Nghiệm Thật.
+
+Đọc toàn bộ kết quả thực nghiệm từ:
+- logs/summary.csv
+- logs/*_seed42_*.json
+- checkpoints/*.pt
+
+Tạo các báo cáo và biểu đồ khoa học:
+1. reports/benchmark_summary.csv & reports/benchmark_summary.md
+2. reports/convergence_comparison.png
+3. reports/fairness_error_distribution.png
+4. reports/prediction_vs_ground_truth.png
+5. reports/model_comparison.png
+"""
+
 import os
 import sys
-import argparse
 import glob
 import json
+import argparse
+from typing import Dict, List, Any, Optional, Tuple
+
+import yaml
 import numpy as np
 import pandas as pd
+import matplotlib.pyplot as plt
 
 # Đảm bảo đường dẫn import src hoạt động đúng
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 
+import torch
+from src.data.dataset import load_metr_la
+from src.utils.metrics import load_scaler, denormalize, masked_mae, masked_rmse, masked_mape
 from src.utils.post_process import (
-    evaluate_experiment_horizons,
-    build_benchmark_summary_dataframe,
-    export_benchmark_reports,
-    plot_comparative_convergence,
-    plot_time_series_comparison,
-    plot_fairness_error_distribution,
     compute_per_node_errors,
-    generate_mock_benchmark_artifacts,
+    compute_fairness_metrics,
+    evaluate_experiment_horizons,
+    export_benchmark_reports,
+    _df_to_markdown,
 )
+from run import build_model
 
 
-def run_reports_pipeline(log_dir: str = "logs", report_dir: str = "reports", force_mock: bool = False):
-    """Quét và phân tích toàn bộ kết quả huấn luyện từ log_dir, xuất báo cáo ra report_dir."""
+# =====================================================================
+# 1. HÀM NẠP DỮ LIỆU LOG THẬT
+# =====================================================================
+
+def load_real_logs(log_dir: str = "logs") -> Tuple[pd.DataFrame, Dict[str, Dict[str, Any]]]:
+    """Đọc dữ liệu summary.csv và toàn bộ file json log thật trong logs/."""
+    summary_path = os.path.join(log_dir, "summary.csv")
+    if not os.path.exists(summary_path):
+        raise FileNotFoundError(f"Không tìm thấy file tóm tắt: {summary_path}")
+
+    summary_df = pd.read_csv(summary_path)
+
+    json_files = glob.glob(os.path.join(log_dir, "*_seed42_*.json"))
+    logs_dict = {}
+    for jf in json_files:
+        try:
+            with open(jf, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                run_name = data.get("run_name", os.path.basename(jf).replace(".json", ""))
+                logs_dict[run_name] = data
+        except Exception as e:
+            print(f"  [Cảnh báo] Lỗi khi đọc {jf}: {e}")
+
+    return summary_df, logs_dict
+
+
+# =====================================================================
+# 2. SUY LUẬN TEST SET & TÍNH TOÁN ĐA CHÂN TRỜI (MULTI-HORIZON)
+# =====================================================================
+
+def evaluate_stgcn_models_horizons(
+    cfg: Dict[str, Any],
+    data_dict: Dict[str, Any],
+    scaler: Tuple[float, float],
+    logs_dict: Dict[str, Dict[str, Any]],
+    cache_dir: str = "logs",
+) -> Tuple[List[Dict[str, Any]], Dict[str, np.ndarray], np.ndarray]:
+    """Chạy suy luận trên tập Test để đánh giá chi tiết theo 15m, 30m, 60m và Overall cho các mô hình STGCN."""
+    mean, std = scaler
+    test_x = data_dict["test_x"]
+    test_y = data_dict["test_y"]
+    adj_global = data_dict["adjacency"]
+
+    y_true_real = denormalize(test_y, mean, std)
+
+    # Đọc split spatial skew cho local model
+    with open("splits/spatial_skew.json", "r", encoding="utf-8") as f:
+        spatial_split = json.load(f)
+    clients_info = spatial_split.get("clients", {})
+
+    # Danh sách các mô hình STGCN trọng tâm cần đánh giá đa chân trời
+    target_stgcn_runs = [
+        ("Centralized (Upper-bound)", "centralized", "none", "Adam", "checkpoints/stgcn_centralized_central_none_seed42_20261120_192929.pt"),
+        ("FedAvg (Spatial Skew)", "federated", "spatial_skew", "FedAvg", "checkpoints/stgcn_federated_spatial_skew_fedavg_seed42_20261120_220936.pt"),
+        ("FedProx (Spatial Skew)", "federated", "spatial_skew", "FedProx", "checkpoints/stgcn_federated_spatial_skew_fedprox_seed42_20261120_205246.pt"),
+        ("Local (Spatial Skew - Lower)", "local", "spatial_skew", "Adam", "checkpoints/stgcn_local_spatial_skew_none_seed42_20261120_214830.pt"),
+        ("FedAvg (Temporal Shift)", "federated", "temporal_shift", "FedAvg", "checkpoints/stgcn_federated_temporal_shift_fedavg_seed42_20261120_212752.pt"),
+        ("FedProx (Temporal Shift)", "federated", "temporal_shift", "FedProx", "checkpoints/stgcn_federated_temporal_shift_fedprox_seed42_20261120_195849.pt"),
+    ]
+
+    horizon_table_rows = []
+    predictions_24h_dict = {}
+
+    print("\n[ĐÁNH GIÁ ĐA CHÂN TRỜI] Đang tính toán sai số tại 15m, 30m, 60m cho các mô hình STGCN...")
+
+    for display_label, mode, scenario, algo, ckpt_path in target_stgcn_runs:
+        if not os.path.exists(ckpt_path):
+            print(f"  ! Bỏ qua {display_label}: không tìm thấy checkpoint {ckpt_path}")
+            continue
+
+        print(f"  + Đang suy luận: {display_label} ...")
+        cache_file = os.path.join(cache_dir, f"{os.path.basename(ckpt_path).replace('.pt', '')}_preds.npz")
+
+        if os.path.exists(cache_file):
+            loaded = np.load(cache_file)
+            y_pred_real = loaded["y_pred_real"]
+        else:
+            ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+
+            if mode == "local" and scenario == "spatial_skew":
+                # Chế độ local có 5 mô hình con độc lập
+                local_weights = ckpt["local_models"]
+                y_pred_norm = np.zeros_like(test_y, dtype=np.float32)
+
+                for c_idx, (c_key, c_val) in enumerate(clients_info.items()):
+                    nodes = c_val["node_indices"]
+                    sub_adj = adj_global[np.ix_(nodes, nodes)]
+                    sub_m = build_model("STGCN", len(nodes), sub_adj, cfg)
+                    sub_m.load_state_dict(local_weights[c_idx])
+                    sub_m.eval()
+
+                    # Suy luận theo batch 128
+                    preds_c = []
+                    bs = 128
+                    with torch.no_grad():
+                        for b_i in range(0, len(test_x), bs):
+                            bx = torch.from_numpy(test_x[b_i:b_i+bs, :, nodes, :].astype(np.float32))
+                            preds_c.append(sub_m(bx).numpy())
+                    y_pred_norm[:, :, nodes, :] = np.concatenate(preds_c, axis=0)
+
+                y_pred_real = denormalize(y_pred_norm, mean, std)
+
+            else:
+                # Mô hình toàn cục 207 nút
+                model = build_model("STGCN", 207, adj_global, cfg)
+                model.load_state_dict(ckpt)
+                model.eval()
+
+                preds_list = []
+                bs = 128
+                with torch.no_grad():
+                    for b_i in range(0, len(test_x), bs):
+                        bx = torch.from_numpy(test_x[b_i:b_i+bs].astype(np.float32))
+                        preds_list.append(model(bx).numpy())
+                y_pred_norm = np.concatenate(preds_list, axis=0)
+                y_pred_real = denormalize(y_pred_norm, mean, std)
+
+            # Lưu cache để không cần tính lại lần sau
+            np.savez_compressed(cache_file, y_pred_real=y_pred_real)
+
+        # Lưu 288 bước đầu tiên (1 ngày 24h) để vẽ chuỗi thời gian
+        predictions_24h_dict[display_label] = y_pred_real[:288]
+
+        # Đánh giá các horizon
+        h_results = evaluate_experiment_horizons(y_true_real, y_pred_real)
+        for row in h_results:
+            horizon_table_rows.append({
+                "Model": "STGCN",
+                "Mode": mode,
+                "Algorithm": algo,
+                "Scenario": scenario,
+                "Horizon": row["horizon"],
+                "MAE (mph)": row["mae"],
+                "RMSE (mph)": row["rmse"],
+                "MAPE (%)": row["mape"],
+                "Worst-Node MAE": row["worst_node_mae"],
+                "Worst-Decile MAE": row["worst_decile_mae"],
+                "Fairness Gap": row["fairness_gap"],
+            })
+
+    return horizon_table_rows, predictions_24h_dict, y_true_real[:288]
+
+
+# =====================================================================
+# 3. TẠO CÁC BIỂU ĐỒ TRỰC QUAN HÓA KHOA HỌC
+# =====================================================================
+
+def plot_real_convergence(logs_dict: Dict[str, Dict[str, Any]], report_dir: str):
+    """Vẽ đường cong hội tụ so sánh giữa Centralized, Local, FedAvg, FedProx từ history thực tế."""
     os.makedirs(report_dir, exist_ok=True)
-    os.makedirs(log_dir, exist_ok=True)
+    save_path = os.path.join(report_dir, "convergence_comparison.png")
 
-    pred_files = glob.glob(os.path.join(log_dir, "*_predictions.npz"))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 5.5), sharey=True)
 
-    if len(pred_files) == 0 or force_mock:
-        print("\n[THÔNG BÁO] Chưa tìm thấy file log thực nghiệm thật trong logs/ hoặc cờ --mock được kích hoạt.")
-        print("-> Tự động kích hoạt cơ chế Mockup Artifacts để kiểm thử toàn diện pipeline Task 3.3...")
-        generate_mock_benchmark_artifacts(
-            log_dir=log_dir,
-            report_dir=report_dir,
-            num_nodes=207,
-            num_samples=288,
-        )
-        print(f"\n>>> Báo cáo và biểu đồ mẫu đã được lưu thành công tại: {report_dir}/ <<<")
-        return
+    styles = {
+        "Centralized (Upper-bound)": {"color": "#7570b3", "linestyle": ":", "linewidth": 2.2},
+        "Local (Lower-bound)":       {"color": "#e7298a", "linestyle": "--", "linewidth": 1.8},
+        "FedAvg":                    {"color": "#1b9e77", "linestyle": "-.", "linewidth": 2.0},
+        "FedProx (mu=0.01)":         {"color": "#d95f02", "linestyle": "-", "linewidth": 2.2},
+    }
 
-    print(f"\n[XỬ LÝ] Tìm thấy {len(pred_files)} file kết quả thực nghiệm trong {log_dir}/:")
-    for f in pred_files:
-        print(f"  + {os.path.basename(f)}")
+    # Danh sách file STGCN
+    spatial_runs = {
+        "Centralized (Upper-bound)": "stgcn_centralized_central_none_seed42_20261120_192929",
+        "Local (Lower-bound)":       "stgcn_local_spatial_skew_none_seed42_20261120_214830",
+        "FedAvg":                    "stgcn_federated_spatial_skew_fedavg_seed42_20261120_220936",
+        "FedProx (mu=0.01)":         "stgcn_federated_spatial_skew_fedprox_seed42_20261120_205246",
+    }
 
-    experiments_data = []
-    predictions_dict = {}
-    node_mae_dict = {}
-    convergence_histories = {}
-    reference_y_true = None
+    temporal_runs = {
+        "Centralized (Upper-bound)": "stgcn_centralized_central_none_seed42_20261120_192929",
+        "Local (Lower-bound)":       "stgcn_local_temporal_shift_none_seed42_20261120_233626",
+        "FedAvg":                    "stgcn_federated_temporal_shift_fedavg_seed42_20261120_212752",
+        "FedProx (mu=0.01)":         "stgcn_federated_temporal_shift_fedprox_seed42_20261120_195849",
+    }
 
-    for pfile in pred_files:
-        base_name = os.path.basename(pfile).replace("_predictions.npz", "")
-        data = np.load(pfile)
-        y_true = data["y_true"]
-        y_pred = data["y_pred"]
+    # Vẽ Subplot 1: Spatial Skew
+    for label, rname in spatial_runs.items():
+        if rname in logs_dict:
+            hist = logs_dict[rname].get("history", [])
+            val_maes = [step.get("val_mae", float("nan")) for step in hist]
+            x_axis = range(1, len(val_maes) + 1)
+            st = styles.get(label, {})
+            ax1.plot(x_axis, val_maes, label=label, **st, alpha=0.9)
 
-        if reference_y_true is None:
-            reference_y_true = y_true
+    ax1.set_title("(a) Kịch Bản Spatial Skew (Lệch Không Gian)", fontsize=12, fontweight="bold")
+    ax1.set_xlabel("Vòng Giao Tiếp / Epoch", fontsize=11)
+    ax1.set_ylabel("Validation MAE (mph)", fontsize=11)
+    ax1.grid(True, linestyle="--", alpha=0.5)
+    ax1.legend(loc="upper right", frameon=True, fontsize=9)
 
-        # Đọc metadata hoặc suy ra từ tên file
-        history_file = os.path.join(log_dir, f"{base_name}_history.json")
-        meta = {
-            "model": "STGCN" if "stgcn" in base_name.lower() else "GRU",
-            "mode": "centralized" if "centralized" in base_name.lower() else ("local" if "local" in base_name.lower() else "federated"),
-            "algorithm": "FedProx" if "fedprox" in base_name.lower() else ("FedAvg" if "fedavg" in base_name.lower() else "Adam"),
-            "scenario": "temporal_shift" if "temporal" in base_name.lower() else ("spatial_skew" if "spatial" in base_name.lower() else "global"),
-        }
+    # Vẽ Subplot 2: Temporal Shift
+    for label, rname in temporal_runs.items():
+        if rname in logs_dict:
+            hist = logs_dict[rname].get("history", [])
+            val_maes = [step.get("val_mae", float("nan")) for step in hist]
+            x_axis = range(1, len(val_maes) + 1)
+            st = styles.get(label, {})
+            ax2.plot(x_axis, val_maes, label=label, **st, alpha=0.9)
 
-        if os.path.exists(history_file):
-            try:
-                with open(history_file, "r", encoding="utf-8") as hf:
-                    hdata = json.load(hf)
-                    meta.update(hdata.get("metadata", {}))
-                    convergence_histories[base_name] = hdata
-            except Exception as e:
-                print(f"  ! Không thể đọc lịch sử từ {history_file}: {e}")
+    ax2.set_title("(b) Kịch Bản Temporal Shift (Lệch Thời Gian)", fontsize=12, fontweight="bold")
+    ax2.set_xlabel("Vòng Giao Tiếp / Epoch", fontsize=11)
+    ax2.grid(True, linestyle="--", alpha=0.5)
+    ax2.legend(loc="upper right", frameon=True, fontsize=9)
 
-        h_results = evaluate_experiment_horizons(y_true, y_pred)
-        experiments_data.append({
-            "metadata": meta,
-            "horizon_results": h_results,
+    plt.suptitle("Đường Cong Hội Tụ So Sánh Giữa Các Chế Độ Học (Mô hình STGCN)", fontsize=14, fontweight="bold", y=0.98)
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=250)
+    plt.close()
+    print(f"-> Đã lưu biểu đồ hội tụ tại: {save_path}")
+
+
+def plot_real_fairness_distribution(logs_dict: Dict[str, Dict[str, Any]], report_dir: str):
+    """Vẽ biểu đồ hộp (Boxplot) thể hiện phân phối sai số 207 nút thực tế giữa các phương pháp."""
+    os.makedirs(report_dir, exist_ok=True)
+    save_path = os.path.join(report_dir, "fairness_error_distribution.png")
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6), sharey=True)
+
+    spatial_keys = [
+        ("Centralized", "stgcn_centralized_central_none_seed42_20261120_192929"),
+        ("Local",       "stgcn_local_spatial_skew_none_seed42_20261120_214830"),
+        ("FedAvg",      "stgcn_federated_spatial_skew_fedavg_seed42_20261120_220936"),
+        ("FedProx",     "stgcn_federated_spatial_skew_fedprox_seed42_20261120_205246"),
+    ]
+
+    temporal_keys = [
+        ("Centralized", "stgcn_centralized_central_none_seed42_20261120_192929"),
+        ("Local",       "stgcn_local_temporal_shift_none_seed42_20261120_233626"),
+        ("FedAvg",      "stgcn_federated_temporal_shift_fedavg_seed42_20261120_212752"),
+        ("FedProx",     "stgcn_federated_temporal_shift_fedprox_seed42_20261120_195849"),
+    ]
+
+    palette = ["#bcbddc", "#fdae6b", "#a1d99b", "#9ecae1"]
+
+    # Subplot 1: Spatial Skew
+    data_1, labels_1, p90_1 = [], [], []
+    for lbl, rk in spatial_keys:
+        if rk in logs_dict:
+            maes = np.array(logs_dict[rk].get("per_node_mae", []))
+            data_1.append(maes)
+            labels_1.append(lbl)
+            p90_1.append(np.percentile(maes, 90))
+
+    bp1 = ax1.boxplot(data_1, tick_labels=labels_1, patch_artist=True, showmeans=True, meanline=True)
+    for idx, patch in enumerate(bp1["boxes"]):
+        patch.set_facecolor(palette[idx % len(palette)])
+        patch.set_alpha(0.8)
+    for idx, p_val in enumerate(p90_1, start=1):
+        ax1.hlines(p_val, xmin=idx-0.25, xmax=idx+0.25, colors="#b2182b", linestyles=":", linewidth=2.0)
+
+    ax1.set_title("(a) Kịch Bản Spatial Skew (207 Cảm Biến)", fontsize=12, fontweight="bold")
+    ax1.set_ylabel("Sai Số MAE (mph)", fontsize=11)
+    ax1.grid(True, linestyle="--", alpha=0.5, axis="y")
+
+    # Subplot 2: Temporal Shift
+    data_2, labels_2, p90_2 = [], [], []
+    for lbl, rk in temporal_keys:
+        if rk in logs_dict:
+            maes = np.array(logs_dict[rk].get("per_node_mae", []))
+            data_2.append(maes)
+            labels_2.append(lbl)
+            p90_2.append(np.percentile(maes, 90))
+
+    bp2 = ax2.boxplot(data_2, tick_labels=labels_2, patch_artist=True, showmeans=True, meanline=True)
+    for idx, patch in enumerate(bp2["boxes"]):
+        patch.set_facecolor(palette[idx % len(palette)])
+        patch.set_alpha(0.8)
+    for idx, p_val in enumerate(p90_2, start=1):
+        ax2.hlines(p_val, xmin=idx-0.25, xmax=idx+0.25, colors="#b2182b", linestyles=":", linewidth=2.0,
+                   label="Ngưỡng Worst-Decile (P90)" if idx == 1 else None)
+
+    ax2.set_title("(b) Kịch Bản Temporal Shift (207 Cảm Biến)", fontsize=12, fontweight="bold")
+    ax2.grid(True, linestyle="--", alpha=0.5, axis="y")
+    ax2.legend(loc="upper right", frameon=True, fontsize=10)
+
+    plt.suptitle("Phân Bố Sai Số Per-Node MAE (Đánh Giá Tính Công Bằng Giữa Các Cảm Biến)", fontsize=14, fontweight="bold", y=0.98)
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=250)
+    plt.close()
+    print(f"-> Đã lưu biểu đồ phân bố sai số Fairness tại: {save_path}")
+
+
+def plot_real_time_series(
+    y_true: np.ndarray,
+    predictions_dict: Dict[str, np.ndarray],
+    save_path: str = "reports/prediction_vs_ground_truth.png",
+):
+    """Vẽ chuỗi thời gian 24h dự báo vận tốc vs thực tế tại 3 cảm biến đặc trưng."""
+    os.makedirs(os.path.dirname(save_path), exist_ok=True)
+
+    # 3 nút giao thông đặc trưng:
+    # Sensor #66: Nút ùn tắc biến động mạnh
+    # Sensor #57: Nút biến động trung bình
+    # Sensor #16: Nút ổn định
+    sensor_indices = [66, 57, 16]
+    sensor_labels = [
+        "Sensor #66 (Nút Ùn Tắc Biến Động Mạnh)",
+        "Sensor #57 (Nút Lưu Lượng Trung Bình)",
+        "Sensor #16 (Nút Cao Tốc Lưu Lượng Ổn Định)",
+    ]
+
+    fig, axes = plt.subplots(3, 1, figsize=(14, 10.5), sharex=True)
+
+    styles = {
+        "Ground Truth":              {"color": "#111111", "linestyle": "-",  "linewidth": 2.2},
+        "Centralized (Upper-bound)": {"color": "#7570b3", "linestyle": ":",  "linewidth": 1.8},
+        "FedProx (Spatial Skew)":    {"color": "#d95f02", "linestyle": "-",  "linewidth": 1.8},
+        "FedAvg (Spatial Skew)":     {"color": "#1b9e77", "linestyle": "-.", "linewidth": 1.8},
+        "Local (Spatial Skew - Lower)": {"color": "#e7298a", "linestyle": "--", "linewidth": 1.6},
+    }
+
+    t_axis = np.arange(288) * 5.0 / 60.0  # 0 đến 24 giờ
+
+    for ax_idx, (node_id, lbl) in enumerate(zip(sensor_indices, sensor_labels)):
+        ax = axes[ax_idx]
+
+        # Ground Truth tại bước t+3 (15 phút tới)
+        gt_series = y_true[:, 2, node_id, 0]
+        ax.plot(t_axis, gt_series, label="Thực tế (Ground Truth)", **styles["Ground Truth"])
+
+        for model_label, y_pred in predictions_dict.items():
+            if model_label in styles:
+                pred_series = y_pred[:, 2, node_id, 0]
+                ax.plot(t_axis, pred_series, label=model_label, **styles[model_label], alpha=0.9)
+
+        ax.set_title(f"Dự Báo Vận Tốc 15 Phút Tới Tại {lbl}", fontsize=11, fontweight="bold")
+        ax.set_ylabel("Vận tốc (mph)", fontsize=10)
+        ax.grid(True, linestyle="--", alpha=0.6)
+        if ax_idx == 0:
+            ax.legend(loc="lower left", frameon=True, fontsize=9, ncol=3)
+
+    axes[-1].set_xlabel("Thời gian trong ngày (Giờ - 24 Hours)", fontsize=11)
+    plt.suptitle("So Sánh Chuỗi Thời Gian Thực Tế vs Dự Báo (Prediction vs Ground Truth)", fontsize=14, fontweight="bold", y=0.99)
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=250)
+    plt.close()
+    print(f"-> Đã lưu biểu đồ chuỗi thời gian tại: {save_path}")
+
+
+def plot_model_comparison(summary_df: pd.DataFrame, report_dir: str):
+    """Vẽ biểu đồ cột so sánh tổng thể giữa 3 mô hình STGCN vs GRU vs LSTM."""
+    os.makedirs(report_dir, exist_ok=True)
+    save_path = os.path.join(report_dir, "model_comparison.png")
+
+    fig, ax = plt.subplots(figsize=(12, 6))
+
+    # Lọc 3 kịch bản cốt lõi: Centralized, FedAvg Spatial, FedProx Spatial
+    cases = [
+        ("Centralized", "centralized", "none", "none"),
+        ("FedAvg (Spatial)", "federated", "spatial_skew", "FedAvg"),
+        ("FedProx (Spatial)", "federated", "spatial_skew", "FedProx"),
+    ]
+
+    models = ["STGCN", "GRU", "LSTM"]
+    bar_width = 0.25
+    x_indices = np.arange(len(cases))
+
+    colors = {"STGCN": "#2b5c8f", "GRU": "#e66101", "LSTM": "#5e3c99"}
+
+    for m_idx, m_name in enumerate(models):
+        maes = []
+        for case_label, mode, scenario, algo in cases:
+            matched = summary_df[
+                (summary_df["model"] == m_name) &
+                (summary_df["mode"] == mode) &
+                (summary_df["scenario"] == scenario) &
+                (summary_df["algo"] == algo)
+            ]
+            if not matched.empty:
+                maes.append(float(matched.iloc[0]["test_mae"]))
+            else:
+                maes.append(0.0)
+
+        offset = (m_idx - 1) * bar_width
+        rects = ax.bar(x_indices + offset, maes, bar_width, label=m_name, color=colors[m_name], alpha=0.85)
+
+        # Hiển thị giá trị trên đỉnh cột
+        for rect in rects:
+            height = rect.get_height()
+            if height > 0:
+                ax.annotate(f"{height:.2f}",
+                            xy=(rect.get_x() + rect.get_width() / 2, height),
+                            xytext=(0, 3), textcoords="offset points",
+                            ha="center", va="bottom", fontsize=9, fontweight="bold")
+
+    ax.set_title("So Sánh Hiệu Năng Dự Báo (MAE - mph) Giữa STGCN, GRU và LSTM", fontsize=13, fontweight="bold", pad=12)
+    ax.set_xticks(x_indices)
+    ax.set_xticklabels([c[0] for c in cases], fontsize=11, fontweight="bold")
+    ax.set_ylabel("Test MAE (mph - càng thấp càng tốt)", fontsize=11)
+    ax.set_ylim(0, max(summary_df["test_mae"].astype(float)) * 1.15)
+    ax.grid(True, linestyle="--", alpha=0.5, axis="y")
+    ax.legend(frameon=True, fontsize=10)
+
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=250)
+    plt.close()
+    print(f"-> Đã lưu biểu đồ so sánh mô hình tại: {save_path}")
+
+
+# =====================================================================
+# 4. TỔNG HỢP VÀ XUẤT BÁO CÁO TOÀN DIỆN
+# =====================================================================
+
+def build_and_export_real_benchmark_reports(
+    summary_df: pd.DataFrame,
+    logs_dict: Dict[str, Dict[str, Any]],
+    horizon_rows: List[Dict[str, Any]],
+    report_dir: str = "reports",
+):
+    """Xuất các bảng báo cáo tóm tắt ra CSV và Markdown chuẩn khoa học."""
+    os.makedirs(report_dir, exist_ok=True)
+
+    # 1. Bảng 1: Đa chân trời dự báo STGCN
+    h_df = pd.DataFrame(horizon_rows)
+    h_csv_path = os.path.join(report_dir, "benchmark_horizons_stgcn.csv")
+    h_df.to_csv(h_csv_path, index=False)
+
+    # 2. Bảng 2: Bảng tổng hợp toàn bộ 21 thực nghiệm (kèm tính công bằng Fairness)
+    full_rows = []
+    for _, row in summary_df.iterrows():
+        rname = row["run_name"]
+        m_name = row["model"]
+        mode = row["mode"]
+        scenario = row["scenario"]
+        algo = row["algo"]
+        mae = float(row["test_mae"])
+        rmse = float(row["test_rmse"])
+        mape = float(row["test_mape"])
+
+        # Tính toán Fairness từ per_node_mae có trong json
+        worst_node = "-"
+        worst_decile = "-"
+        fairness_gap = "-"
+
+        if rname in logs_dict:
+            pnm = np.array(logs_dict[rname].get("per_node_mae", []))
+            if len(pnm) == 207:
+                fm = compute_fairness_metrics(pnm)
+                worst_node = f"{fm['worst_node_mae']:.4f}"
+                worst_decile = f"{fm['worst_decile_mae']:.4f}"
+                fairness_gap = f"{fm['fairness_gap']:.4f}"
+
+        full_rows.append({
+            "Model": m_name,
+            "Mode": mode,
+            "Algorithm": algo if algo != "none" else "Adam",
+            "Scenario": scenario if scenario != "none" else "Global",
+            "MAE (mph)": f"{mae:.4f}",
+            "RMSE (mph)": f"{rmse:.4f}",
+            "MAPE (%)": f"{mape:.2f}",
+            "Worst-Node MAE": worst_node,
+            "Worst-Decile MAE": worst_decile,
+            "Fairness Gap": fairness_gap,
         })
 
-        display_name = f"{meta['algorithm']} ({meta['mode']})"
-        predictions_dict[display_name] = y_pred
-        node_stats = compute_per_node_errors(y_true, y_pred)
-        node_mae_dict[display_name] = node_stats["mae"]
+    full_df = pd.DataFrame(full_rows)
+    full_csv_path = os.path.join(report_dir, "benchmark_summary.csv")
+    full_df.to_csv(full_csv_path, index=False)
 
-    # 1. Xuất bảng Benchmark CSV & Markdown
-    summary_df = build_benchmark_summary_dataframe(experiments_data)
-    export_benchmark_reports(summary_df, report_dir=report_dir)
+    # 3. Tạo file Markdown hoàn chỉnh
+    md_path = os.path.join(report_dir, "benchmark_summary.md")
+    md_content = "# Báo Cáo Nghiệm Thu Thực Nghiệm (Traffic FL Benchmark - METR-LA)\n\n"
+    md_content += "> Đơn vị đo lường: Vận tốc tính theo dặm/giờ (mph), MAPE tính theo phần trăm (%).\n"
+    md_content += "> Dữ liệu thực nghiệm thu thập từ 21 luồng huấn luyện thực tế trên đồ thị METR-LA (207 cảm biến).\n\n"
 
-    # 2. Vẽ biểu đồ hội tụ nếu có lịch sử
-    if len(convergence_histories) > 0:
-        plot_comparative_convergence(
-            convergence_histories,
-            save_path=os.path.join(report_dir, "convergence_comparison.png"),
-            title="Đường Cong Hội Tụ So Sánh Giữa Các Chế Độ Học",
-        )
+    md_content += "## 1. Bảng So Sánh Hiệu Năng Đa Chân Trời (STGCN Multi-Horizon Benchmark)\n\n"
+    md_content += _df_to_markdown(h_df)
+    md_content += "\n\n*Ghi chú:* Chân trời 15 min (bước 3), 30 min (bước 6), 60 min (bước 12) và Overall (trung bình 12 bước).\n\n"
 
-    # 3. Vẽ biểu đồ chuỗi thời gian nếu có ít nhất 1 dự báo
-    if reference_y_true is not None and len(predictions_dict) > 0:
-        # Chọn 3 node tiêu biểu
-        num_nodes = reference_y_true.shape[2]
-        sample_nodes = [0, num_nodes // 2, num_nodes - 1]
-        plot_time_series_comparison(
-            y_true=reference_y_true,
-            predictions_dict=predictions_dict,
-            sensor_indices=sample_nodes,
-            sensor_labels=[f"Sensor #{sample_nodes[0]}", f"Sensor #{sample_nodes[1]}", f"Sensor #{sample_nodes[2]}"],
-            save_path=os.path.join(report_dir, "prediction_vs_ground_truth.png"),
-        )
+    md_content += "## 2. Bảng Tổng Hợp 21 Luồng Huấn Luyện Toàn Mạng (STGCN vs GRU vs LSTM)\n\n"
+    md_content += _df_to_markdown(full_df)
+    md_content += "\n\n"
+    md_content += "- **Worst-Decile MAE**: Sai số trung bình tại 10% nút có lỗi dự báo lớn nhất toàn mạng (21 nút).\n"
+    md_content += "- **Fairness Gap**: Tỷ số Worst-Decile MAE / Best-Decile MAE (giá trị càng nhỏ mô hình càng công bằng).\n\n"
 
-    # 4. Vẽ biểu đồ phân bố sai số Fairness
-    if len(node_mae_dict) > 0:
-        plot_fairness_error_distribution(
-            node_mae_dict=node_mae_dict,
-            save_path=os.path.join(report_dir, "fairness_error_distribution.png"),
-        )
+    md_content += "## 3. Các Biểu Đồ Trực Quan Hóa Đi Kèm\n\n"
+    md_content += "1. **Đường cong hội tụ so sánh**: `reports/convergence_comparison.png`\n"
+    md_content += "2. **Phân phối sai số & tính công bằng (Boxplot)**: `reports/fairness_error_distribution.png`\n"
+    md_content += "3. **Dự báo chuỗi thời gian 24h vs Thực tế**: `reports/prediction_vs_ground_truth.png`\n"
+    md_content += "4. **So sánh tương quan giữa các mô hình**: `reports/model_comparison.png`\n"
 
-    print(f"\n>>> Hoàn thành phân tích và trực quan hóa Task 3.3! Kết quả đã lưu vào: {report_dir}/ <<<")
+    with open(md_path, "w", encoding="utf-8") as f:
+        f.write(md_content)
+
+    print(f"\n[XUẤT BÁO CÁO] Đã lưu thành công các báo cáo chuẩn khoa học tại:")
+    print(f"  + {full_csv_path}")
+    print(f"  + {h_csv_path}")
+    print(f"  + {md_path}")
+
+
+# =====================================================================
+# 5. MAIN PIPELINE
+# =====================================================================
+
+def run_reports_pipeline(log_dir: str = "logs", report_dir: str = "reports", force_mock: bool = False):
+    """Điểm kích hoạt toàn bộ quy trình Task 3.3 trên dữ liệu log thật."""
+    os.makedirs(report_dir, exist_ok=True)
+
+    summary_file = os.path.join(log_dir, "summary.csv")
+    if not os.path.exists(summary_file) or force_mock:
+        print("[THÔNG BÁO] Chưa tìm thấy file log thật summary.csv hoặc bật cờ --mock.")
+        return
+
+    print("\n" + "=" * 70)
+    print(" TASK 3.3: PIPELINE PHÂN TÍCH & TRỰC QUAN HÓA TRÊN LOG THẬT")
+    print("=" * 70)
+
+    # 1. Nạp log và config
+    cfg = yaml.safe_load(open("configs/config.yaml", "r", encoding="utf-8"))
+    summary_df, logs_dict = load_real_logs(log_dir)
+    print(f"-> Đã nạp thành công summary.csv ({len(summary_df)} runs) và {len(logs_dict)} tệp json chi tiết.")
+
+    # 2. Nạp dữ liệu đồ thị và scaler
+    data_dict = load_metr_la("data/processed/METR-LA")
+    scaler = load_scaler("data/processed/METR-LA/scaler.pkl")
+
+    # 3. Đánh giá đa chân trời và chuẩn bị chuỗi thời gian 24h
+    horizon_rows, predictions_24h_dict, y_true_24h = evaluate_stgcn_models_horizons(
+        cfg=cfg,
+        data_dict=data_dict,
+        scaler=scaler,
+        logs_dict=logs_dict,
+        cache_dir=log_dir,
+    )
+
+    # 4. Xuất các biểu đồ trực quan hóa khoa học
+    print("\n[TRỰC QUAN HÓA] Đang tạo và lưu các biểu đồ khoa học vào reports/ ...")
+    plot_real_convergence(logs_dict, report_dir)
+    plot_real_fairness_distribution(logs_dict, report_dir)
+    plot_real_time_series(y_true_24h, predictions_24h_dict, os.path.join(report_dir, "prediction_vs_ground_truth.png"))
+    plot_model_comparison(summary_df, report_dir)
+
+    # 5. Xuất các bảng báo cáo
+    build_and_export_real_benchmark_reports(summary_df, logs_dict, horizon_rows, report_dir)
+
+    print("\n" + "=" * 70)
+    print(" HOÀN THÀNH TOÀN DIỆN TASK 3.3 TRÊN LOG THẬT!")
+    print("=" * 70 + "\n")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Task 3.3: Benchmark Reports & Visualization Pipeline")
-    parser.add_argument("--log-dir", type=str, default="logs", help="Thư mục chứa các tệp log từ Task 3.1")
-    parser.add_argument("--report-dir", type=str, default="reports", help="Thư mục xuất báo cáo và biểu đồ")
+    parser = argparse.ArgumentParser(description="Task 3.3: Benchmark Reports on Real Logs")
+    parser.add_argument("--log-dir", type=str, default="logs", help="Thư mục chứa log")
+    parser.add_argument("--report-dir", type=str, default="reports", help="Thư mục xuất báo cáo")
     parser.add_argument("--mock", action="store_true", help="Bắt buộc chạy với dữ liệu giả lập mẫu")
     args = parser.parse_args()
 
