@@ -389,11 +389,11 @@ def plot_model_comparison(summary_df: pd.DataFrame, report_dir: str):
 
     fig, ax = plt.subplots(figsize=(12, 6))
 
-    # Lọc 3 kịch bản cốt lõi: Centralized, FedAvg Spatial, FedProx Spatial
+    # Lọc 3 kịch bản cốt lõi: Centralized, FedProx Spatial, FedProx Temporal
     cases = [
         ("Centralized", "centralized", "none", "none"),
-        ("FedAvg (Spatial)", "federated", "spatial_skew", "FedAvg"),
         ("FedProx (Spatial)", "federated", "spatial_skew", "FedProx"),
+        ("FedProx (Temporal)", "federated", "temporal_shift", "FedProx")
     ]
 
     models = ["STGCN", "GRU", "LSTM"]
