@@ -271,6 +271,7 @@ class BenchmarkTrainer(FederatedTrainer):
                 if val_metrics["MAE"] < self.best_val_mae:
                     self.best_val_mae = val_metrics["MAE"]
                     self.best_model_state = copy.deepcopy(model.state_dict())
+                    self.best_step = epoch + 1
             else:
                 print(f"Epoch [{epoch+1:02d}/{epochs:02d}] - Loss: {epoch_loss:.4f}")
 
@@ -278,7 +279,7 @@ class BenchmarkTrainer(FederatedTrainer):
 
         if self.best_model_state is not None:
             model.load_state_dict(self.best_model_state)
-
+            print(f"-> [Best Model]: Tại epoch {self.best_step} (Val MAE: {self.best_val_mae:.4f} mph)")
         return model
 
     def train_federated(
@@ -314,6 +315,7 @@ class BenchmarkTrainer(FederatedTrainer):
 
         self.history = []
         self.best_val_mae = float("inf")
+        self.best_step = 0
         self.best_model_state = copy.deepcopy(server.get_global_weights())
 
         for r in range(rounds):
@@ -345,6 +347,7 @@ class BenchmarkTrainer(FederatedTrainer):
 
                 if val_metrics["MAE"] < self.best_val_mae:
                     self.best_val_mae = val_metrics["MAE"]
+                    self.best_step = r + 1
                     self.best_model_state = copy.deepcopy(server.get_global_weights())
             else:
                 print(f"Round [{r+1:02d}/{rounds:02d}] hoàn thành.")
@@ -353,7 +356,7 @@ class BenchmarkTrainer(FederatedTrainer):
 
         if self.best_model_state is not None:
             server.global_model.load_state_dict(self.best_model_state)
-
+            print(f"-> [Best Global Model]: Round {self.best_step} (Val MAE: {self.best_val_mae:.4f} mph)")
         return server.global_model
 
     def train_local(
@@ -904,6 +907,8 @@ def main():
     experiment_log = {
         "run_name": run_name,
         "timestamp": timestamp,
+        "best_step": trainer.best_step,
+        "best_val_mae": trainer.best_val_mae if mode in ["centralized", "federated"] else None,
         "config": config,
         "history": trainer.history,
         "test_metrics": {
