@@ -798,79 +798,38 @@ def main():
 
     elif mode == "local":
         assert local_models is not None
-        print(f"Đang đánh giá {len(local_models)} Client Models trên Test Set...")
+        print(f"Đang đánh giá toàn cục {len(local_models)} Client Models trên toàn bộ 207 nút (Global Test Set)...")
         client_test_maes = []
         client_test_rmses = []
         client_test_mapes = []
-        full_per_node_mae = [0.0] * 207
+        client_per_node_maes = []
 
-        if scenario == "spatial_skew":
-            for idx, c_model in enumerate(local_models):
-                node_indices = client_node_indices_dict[idx]
-                _, sub_adj = client_subgraphs[idx]
+        for idx, c_model in enumerate(local_models):
+            c_metrics = evaluate_model(
+                model=c_model,
+                loader=test_loader,
+                device=device,
+                mean=mean,
+                std=std,
+                adj=adj_global,
+            )
+            client_test_maes.append(c_metrics["MAE"])
+            client_test_rmses.append(c_metrics["RMSE"])
+            client_test_mapes.append(c_metrics["MAPE"])
+            client_per_node_maes.append(c_metrics["per_node_mae"])
+            print(f"   [Client {idx}] Global MAE: {c_metrics['MAE']:.4f} mph | RMSE: {c_metrics['RMSE']:.4f} | MAPE: {c_metrics['MAPE']:.2f}%")
 
-                c_test_x = test_x[:, :, node_indices, :]
-                c_test_y = test_y[:, :, node_indices, :]
+        # Trung bình cộng chỉ số đánh giá toàn cục của các client độc lập
+        avg_per_node_mae = np.mean(client_per_node_maes, axis=0).tolist()
 
-                c_test_loader = DataLoader(
-                    TensorDataset(
-                        torch.from_numpy(np.asarray(c_test_x, dtype=np.float32)),
-                        torch.from_numpy(np.asarray(c_test_y, dtype=np.float32)),
-                    ),
-                    batch_size=batch_size,
-                    shuffle=False,
-                )
+        test_metrics = {
+            "MAE": float(np.mean(client_test_maes)),
+            "RMSE": float(np.mean(client_test_rmses)),
+            "MAPE": float(np.mean(client_test_mapes)),
+            "per_node_mae": avg_per_node_mae,
+        }
 
-                c_metrics = evaluate_model(
-                    model=c_model,
-                    loader=c_test_loader,
-                    device=device,
-                    mean=mean,
-                    std=std,
-                    adj=sub_adj,
-                )
-                client_test_maes.append(c_metrics["MAE"])
-                client_test_rmses.append(c_metrics["RMSE"])
-                client_test_mapes.append(c_metrics["MAPE"])
-
-                # Điền per-node MAE
-                for local_i, global_i in enumerate(node_indices):
-                    full_per_node_mae[global_i] = c_metrics["per_node_mae"][local_i]
-
-            test_metrics = {
-                "MAE": float(np.mean(client_test_maes)),
-                "RMSE": float(np.mean(client_test_rmses)),
-                "MAPE": float(np.mean(client_test_mapes)),
-                "per_node_mae": full_per_node_mae,
-            }
-
-        else:  # temporal_shift
-            client_per_node_maes = []
-            for c_model in local_models:
-                c_metrics = evaluate_model(
-                    model=c_model,
-                    loader=test_loader,
-                    device=device,
-                    mean=mean,
-                    std=std,
-                    adj=adj_global,
-                )
-                client_test_maes.append(c_metrics["MAE"])
-                client_test_rmses.append(c_metrics["RMSE"])
-                client_test_mapes.append(c_metrics["MAPE"])
-                client_per_node_maes.append(c_metrics["per_node_mae"])
-
-            # Trung bình cộng per_node_mae của toàn bộ các client độc lập
-            avg_per_node_mae = np.mean(client_per_node_maes, axis=0).tolist()
-
-            test_metrics = {
-                "MAE": float(np.mean(client_test_maes)),
-                "RMSE": float(np.mean(client_test_rmses)),
-                "MAPE": float(np.mean(client_test_mapes)),
-                "per_node_mae": avg_per_node_mae,
-            }
-
-        print(f"\n>>> KẾT QUẢ TEST TRUNG BÌNH (LOCAL BENCHMARK) <<<")
+        print(f"\n>>> KẾT QUẢ TEST TOÀN CỤC TRUNG BÌNH (LOCAL BENCHMARK) <<<")
         print(f"Mean MAE  : {test_metrics['MAE']:.4f} mph")
         print(f"Mean RMSE : {test_metrics['RMSE']:.4f} mph")
         print(f"Mean MAPE : {test_metrics['MAPE']:.2f}%")

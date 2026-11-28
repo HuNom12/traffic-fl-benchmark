@@ -113,38 +113,60 @@ def evaluate_stgcn_models_horizons(
             continue
 
         print(f"  + Đang suy luận: {display_label} ...")
-        cache_file = os.path.join(cache_dir, f"{os.path.basename(ckpt_path).replace('.pt', '')}_preds.npz")
-
-        if os.path.exists(cache_file):
-            loaded = np.load(cache_file)
-            y_pred_real = loaded["y_pred_real"]
-        else:
-            ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-
-            if mode == "local" and scenario == "spatial_skew":
-                # Chế độ local có 5 mô hình con độc lập
+        if mode == "local" and scenario == "spatial_skew":
+            cache_file = os.path.join(cache_dir, f"{os.path.basename(ckpt_path).replace('.pt', '')}_global_preds.npz")
+            if os.path.exists(cache_file):
+                loaded = np.load(cache_file)
+                y_pred_24h_mean = loaded["y_pred_24h_mean"]
+                h_results = json.loads(str(loaded["h_results_json"]))
+            else:
+                ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
                 local_weights = ckpt["local_models"]
-                y_pred_norm = np.zeros_like(test_y, dtype=np.float32)
 
-                for c_idx, (c_key, c_val) in enumerate(clients_info.items()):
-                    nodes = c_val["node_indices"]
-                    sub_adj = adj_global[np.ix_(nodes, nodes)]
-                    sub_m = build_model("STGCN", len(nodes), sub_adj, cfg)
-                    sub_m.load_state_dict(local_weights[c_idx])
+                client_h_results = []
+                preds_24h_clients = []
+                adj_tensor = torch.as_tensor(adj_global, dtype=torch.float32)
+
+                for c_idx, c_weight in enumerate(local_weights):
+                    sub_m = build_model("STGCN", 207, adj_global, cfg)
+                    sub_m.load_state_dict(c_weight)
                     sub_m.eval()
 
-                    # Suy luận theo batch 128
                     preds_c = []
                     bs = 128
                     with torch.no_grad():
                         for b_i in range(0, len(test_x), bs):
-                            bx = torch.from_numpy(test_x[b_i:b_i+bs, :, nodes, :].astype(np.float32))
-                            preds_c.append(sub_m(bx).numpy())
-                    y_pred_norm[:, :, nodes, :] = np.concatenate(preds_c, axis=0)
+                            bx = torch.from_numpy(test_x[b_i:b_i+bs].astype(np.float32))
+                            preds_c.append(sub_m(bx, adj=adj_tensor).numpy())
+                    y_pred_c_real = denormalize(np.concatenate(preds_c, axis=0), mean, std)
+                    preds_24h_clients.append(y_pred_c_real[:288])
+                    client_h_results.append(evaluate_experiment_horizons(y_true_real, y_pred_c_real))
 
-                y_pred_real = denormalize(y_pred_norm, mean, std)
+                y_pred_24h_mean = np.mean(preds_24h_clients, axis=0)
+                h_results = []
+                for h_idx in range(len(client_h_results[0])):
+                    h_name = client_h_results[0][h_idx]["horizon"]
+                    h_results.append({
+                        "horizon": h_name,
+                        "mae": round(float(np.mean([r[h_idx]["mae"] for r in client_h_results])), 4),
+                        "rmse": round(float(np.mean([r[h_idx]["rmse"] for r in client_h_results])), 4),
+                        "mape": round(float(np.mean([r[h_idx]["mape"] for r in client_h_results])), 2),
+                        "worst_node_mae": round(float(np.mean([r[h_idx]["worst_node_mae"] for r in client_h_results])), 4),
+                        "worst_decile_mae": round(float(np.mean([r[h_idx]["worst_decile_mae"] for r in client_h_results])), 4),
+                        "fairness_gap": round(float(np.mean([r[h_idx]["fairness_gap"] for r in client_h_results])), 4),
+                    })
 
+                np.savez_compressed(cache_file, y_pred_24h_mean=y_pred_24h_mean, h_results_json=json.dumps(h_results))
+
+            predictions_24h_dict[display_label] = y_pred_24h_mean
+        else:
+            cache_file = os.path.join(cache_dir, f"{os.path.basename(ckpt_path).replace('.pt', '')}_preds.npz")
+
+            if os.path.exists(cache_file):
+                loaded = np.load(cache_file)
+                y_pred_real = loaded["y_pred_real"]
             else:
+                ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
                 # Mô hình toàn cục 207 nút
                 model = build_model("STGCN", 207, adj_global, cfg)
                 model.load_state_dict(ckpt)
@@ -159,14 +181,15 @@ def evaluate_stgcn_models_horizons(
                 y_pred_norm = np.concatenate(preds_list, axis=0)
                 y_pred_real = denormalize(y_pred_norm, mean, std)
 
-            # Lưu cache để không cần tính lại lần sau
-            np.savez_compressed(cache_file, y_pred_real=y_pred_real)
+                # Lưu cache để không cần tính lại lần sau
+                np.savez_compressed(cache_file, y_pred_real=y_pred_real)
 
-        # Lưu 288 bước đầu tiên (1 ngày 24h) để vẽ chuỗi thời gian
-        predictions_24h_dict[display_label] = y_pred_real[:288]
+            # Lưu 288 bước đầu tiên (1 ngày 24h) để vẽ chuỗi thời gian
+            predictions_24h_dict[display_label] = y_pred_real[:288]
 
-        # Đánh giá các horizon
-        h_results = evaluate_experiment_horizons(y_true_real, y_pred_real)
+            # Đánh giá các horizon
+            h_results = evaluate_experiment_horizons(y_true_real, y_pred_real)
+
         for row in h_results:
             horizon_table_rows.append({
                 "Model": "STGCN",
@@ -189,16 +212,84 @@ def evaluate_stgcn_models_horizons(
 # 3. TẠO CÁC BIỂU ĐỒ TRỰC QUAN HÓA KHOA HỌC
 # =====================================================================
 
-def plot_real_convergence(logs_dict: Dict[str, Dict[str, Any]], report_dir: str):
-    """Vẽ đường cong hội tụ so sánh giữa Centralized, Local, FedAvg, FedProx từ history thực tế."""
+def compute_local_val_baselines(
+    cfg: Dict[str, Any],
+    data_dict: Dict[str, Any],
+    scaler: Tuple[float, float],
+    logs_dict: Dict[str, Dict[str, Any]],
+    cache_dir: str = "logs",
+) -> Dict[str, float]:
+    """Tính toán (hoặc nạp từ cache) Validation MAE toàn cục của các checkpoint Local STGCN."""
+    cache_path = os.path.join(cache_dir, "local_val_baselines.json")
+    if os.path.exists(cache_path):
+        try:
+            with open(cache_path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+
+    mean, std = scaler
+    val_x = data_dict["val_x"]
+    val_y = data_dict["val_y"]
+    adj_global = data_dict["adjacency"]
+    val_y_real = denormalize(val_y, mean, std)
+    adj_tensor = torch.as_tensor(adj_global, dtype=torch.float32)
+
+    target_locals = [
+        "stgcn_local_spatial_skew_none_seed42_20261120_214830",
+        "stgcn_local_temporal_shift_none_seed42_20261120_233626",
+    ]
+
+    baselines: Dict[str, float] = {}
+    for rname in target_locals:
+        ckpt_path = os.path.join("checkpoints", f"{rname}.pt")
+        if not os.path.exists(ckpt_path):
+            if rname in logs_dict:
+                baselines[rname] = float(logs_dict[rname].get("test_metrics", {}).get("MAE", float("nan")))
+            continue
+
+        print(f"  + Đang tính Validation MAE toàn cục cho mốc tham chiếu Local: {rname} ...")
+        ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+        local_weights = ckpt["local_models"]
+
+        client_val_maes = []
+        for c_weight in local_weights:
+            sub_m = build_model("STGCN", 207, adj_global, cfg)
+            sub_m.load_state_dict(c_weight)
+            sub_m.eval()
+
+            preds_c = []
+            bs = 128
+            with torch.no_grad():
+                for b_i in range(0, len(val_x), bs):
+                    bx = torch.from_numpy(val_x[b_i:b_i + bs].astype(np.float32))
+                    preds_c.append(sub_m(bx, adj=adj_tensor).numpy())
+            y_pred_c_real = denormalize(np.concatenate(preds_c, axis=0), mean, std)
+            client_val_maes.append(float(masked_mae(val_y_real, y_pred_c_real)))
+
+        baselines[rname] = round(float(np.mean(client_val_maes)), 4)
+        print(f"    -> Local Val MAE ({rname}): {baselines[rname]:.4f} mph")
+
+    with open(cache_path, "w", encoding="utf-8") as f:
+        json.dump(baselines, f, indent=4)
+
+    return baselines
+
+
+def plot_real_convergence(
+    logs_dict: Dict[str, Dict[str, Any]],
+    report_dir: str,
+    local_val_baselines: Optional[Dict[str, float]] = None,
+):
+    """Vẽ đường cong hội tụ so sánh giữa Centralized, Local (baseline ngang), FedAvg, FedProx."""
     os.makedirs(report_dir, exist_ok=True)
     save_path = os.path.join(report_dir, "convergence_comparison.png")
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 5.5), sharey=True)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 5.5))
 
     styles = {
         "Centralized (Upper-bound)": {"color": "#7570b3", "linestyle": ":", "linewidth": 2.2},
-        "Local (Lower-bound)":       {"color": "#e7298a", "linestyle": "--", "linewidth": 1.8},
+        "Local (Lower-bound)":       {"color": "#e7298a", "linestyle": "--", "linewidth": 2.0},
         "FedAvg":                    {"color": "#1b9e77", "linestyle": "-.", "linewidth": 2.0},
         "FedProx (mu=0.01)":         {"color": "#d95f02", "linestyle": "-", "linewidth": 2.2},
     }
@@ -218,34 +309,41 @@ def plot_real_convergence(logs_dict: Dict[str, Dict[str, Any]], report_dir: str)
         "FedProx (mu=0.01)":         "stgcn_federated_temporal_shift_fedprox_seed42_20261120_195849",
     }
 
-    # Vẽ Subplot 1: Spatial Skew
-    for label, rname in spatial_runs.items():
-        if rname in logs_dict:
-            hist = logs_dict[rname].get("history", [])
-            val_maes = [step.get("val_mae", float("nan")) for step in hist]
-            x_axis = range(1, len(val_maes) + 1)
+    def _plot_panel(ax, runs_map: Dict[str, str], panel_title: str, show_ylabel: bool = True):
+        for label, rname in runs_map.items():
+            if rname not in logs_dict:
+                continue
             st = styles.get(label, {})
-            ax1.plot(x_axis, val_maes, label=label, **st, alpha=0.9)
-
-    ax1.set_title("(a) Kịch Bản Spatial Skew (Lệch Không Gian)", fontsize=12, fontweight="bold")
-    ax1.set_xlabel("Vòng Giao Tiếp / Epoch", fontsize=11)
-    ax1.set_ylabel("Validation MAE (mph)", fontsize=11)
-    ax1.grid(True, linestyle="--", alpha=0.5)
-    ax1.legend(loc="upper right", frameon=True, fontsize=9)
-
-    # Vẽ Subplot 2: Temporal Shift
-    for label, rname in temporal_runs.items():
-        if rname in logs_dict:
             hist = logs_dict[rname].get("history", [])
-            val_maes = [step.get("val_mae", float("nan")) for step in hist]
-            x_axis = range(1, len(val_maes) + 1)
-            st = styles.get(label, {})
-            ax2.plot(x_axis, val_maes, label=label, **st, alpha=0.9)
+            if len(hist) > 0:
+                val_maes = [step.get("val_mae", float("nan")) for step in hist]
+                x_axis = range(1, len(val_maes) + 1)
+                ax.plot(x_axis, val_maes, label=label, **st, alpha=0.9)
+            else:
+                # Vẽ đường tham chiếu ngang (Horizontal Baseline) khi chế độ Local không chạy theo round
+                baseline_val = None
+                if local_val_baselines and rname in local_val_baselines:
+                    baseline_val = local_val_baselines[rname]
+                else:
+                    baseline_val = logs_dict[rname].get("test_metrics", {}).get("MAE")
 
-    ax2.set_title("(b) Kịch Bản Temporal Shift (Lệch Thời Gian)", fontsize=12, fontweight="bold")
-    ax2.set_xlabel("Vòng Giao Tiếp / Epoch", fontsize=11)
-    ax2.grid(True, linestyle="--", alpha=0.5)
-    ax2.legend(loc="upper right", frameon=True, fontsize=9)
+                if baseline_val is not None and np.isfinite(baseline_val):
+                    ax.axhline(
+                        y=baseline_val,
+                        label=f"{label} (Val MAE: {baseline_val:.2f} mph)",
+                        **st,
+                        alpha=0.9,
+                    )
+
+        ax.set_title(panel_title, fontsize=12, fontweight="bold")
+        ax.set_xlabel("Vòng Giao Tiếp / Epoch", fontsize=11)
+        if show_ylabel:
+            ax.set_ylabel("Validation MAE (mph)", fontsize=11)
+        ax.grid(True, linestyle="--", alpha=0.5)
+        ax.legend(loc="best", frameon=True, fontsize=9)
+
+    _plot_panel(ax1, spatial_runs, "(a) Kịch Bản Spatial Skew (Lệch Không Gian)", show_ylabel=True)
+    _plot_panel(ax2, temporal_runs, "(b) Kịch Bản Temporal Shift (Lệch Thời Gian)", show_ylabel=True)
 
     plt.suptitle("Đường Cong Hội Tụ So Sánh Giữa Các Chế Độ Học (Mô hình STGCN)", fontsize=14, fontweight="bold", y=0.98)
     plt.tight_layout()
@@ -392,6 +490,8 @@ def plot_model_comparison(summary_df: pd.DataFrame, report_dir: str):
     # Lọc 3 kịch bản cốt lõi: Centralized, FedProx Spatial, FedProx Temporal
     cases = [
         ("Centralized", "centralized", "none", "none"),
+        ("Local (Spatial)", "local", "spatial_skew","none"),
+        ("Local (Temporal)", "local", "temporal_shift", "none"),
         ("FedProx (Spatial)", "federated", "spatial_skew", "FedProx"),
         ("FedProx (Temporal)", "federated", "temporal_shift", "FedProx")
     ]
@@ -568,9 +668,16 @@ def run_reports_pipeline(log_dir: str = "logs", report_dir: str = "reports", for
         cache_dir=log_dir,
     )
 
-    # 4. Xuất các biểu đồ trực quan hóa khoa học
-    print("\n[TRỰC QUAN HÓA] Đang tạo và lưu các biểu đồ khoa học vào reports/ ...")
-    plot_real_convergence(logs_dict, report_dir)
+    # 4. Tính mốc tham chiếu Local (Validation MAE) và xuất các biểu đồ trực quan hóa
+    print("\n[TRỰC QUAN HÓA] Đang tính mốc tham chiếu Local và tạo biểu đồ vào reports/ ...")
+    local_val_baselines = compute_local_val_baselines(
+        cfg=cfg,
+        data_dict=data_dict,
+        scaler=scaler,
+        logs_dict=logs_dict,
+        cache_dir=log_dir,
+    )
+    plot_real_convergence(logs_dict, report_dir, local_val_baselines=local_val_baselines)
     plot_real_fairness_distribution(logs_dict, report_dir)
     plot_real_time_series(y_true_24h, predictions_24h_dict, os.path.join(report_dir, "prediction_vs_ground_truth.png"))
     plot_model_comparison(summary_df, report_dir)
