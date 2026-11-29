@@ -52,7 +52,14 @@ def load_real_logs(log_dir: str = "logs") -> Tuple[pd.DataFrame, Dict[str, Dict[
     if not os.path.exists(summary_path):
         raise FileNotFoundError(f"Không tìm thấy file tóm tắt: {summary_path}")
 
-    summary_df = pd.read_csv(summary_path)
+    summary_df = pd.read_csv(summary_path, keep_default_na=False)
+    if "timestamp" in summary_df.columns and not summary_df.empty:
+        summary_df = (
+            summary_df.sort_values("timestamp", ascending=True)
+            .drop_duplicates(subset=["model", "mode", "scenario", "algo"], keep="last")
+            .sort_values(["model", "mode", "scenario", "algo"])
+            .reset_index(drop=True)
+        )
 
     json_files = glob.glob(os.path.join(log_dir, "*_seed42_*.json"))
     logs_dict = {}
@@ -66,6 +73,41 @@ def load_real_logs(log_dir: str = "logs") -> Tuple[pd.DataFrame, Dict[str, Dict[
             print(f"  [Cảnh báo] Lỗi khi đọc {jf}: {e}")
 
     return summary_df, logs_dict
+
+
+def find_latest_run_name(
+    logs_dict: Dict[str, Dict[str, Any]],
+    model: str,
+    mode: str,
+    scenario: str,
+    algo: str,
+) -> Optional[str]:
+    """Tìm run_name mới nhất khớp (model, mode, scenario, algo), ưu tiên log có history đầy đủ."""
+    target_model = model.strip().upper()
+    target_mode = mode.strip().lower()
+    target_scenario = "none" if target_mode == "centralized" or scenario.strip().lower() in ("none", "global", "central", "") else scenario.strip().lower()
+    target_algo = algo.strip().lower() if target_mode == "federated" else "none"
+
+    candidates = []
+    for run_name, data in logs_dict.items():
+        cfg = data.get("config", {})
+        c_model = str(cfg.get("model", {}).get("name", "")).strip().upper()
+        c_mode = str(cfg.get("training", {}).get("mode", "")).strip().lower()
+        if c_mode == "centralized":
+            c_scenario = "none"
+        else:
+            c_scenario = str(cfg.get("non_iid", {}).get("scenario", "")).strip().lower()
+        c_algo = str(cfg.get("federated", {}).get("algorithm", "")).strip().lower() if c_mode == "federated" else "none"
+
+        if (c_model, c_mode, c_scenario, c_algo) == (target_model, target_mode, target_scenario, target_algo):
+            hist = data.get("history", [])
+            ts = str(data.get("timestamp", ""))
+            candidates.append((len(hist) > 0, len(hist), ts, run_name))
+
+    if not candidates:
+        return None
+    candidates.sort(reverse=True)
+    return candidates[0][3]
 
 
 # =====================================================================
@@ -87,19 +129,14 @@ def evaluate_stgcn_models_horizons(
 
     y_true_real = denormalize(test_y, mean, std)
 
-    # Đọc split spatial skew cho local model
-    with open("splits/spatial_skew.json", "r", encoding="utf-8") as f:
-        spatial_split = json.load(f)
-    clients_info = spatial_split.get("clients", {})
-
     # Danh sách các mô hình STGCN trọng tâm cần đánh giá đa chân trời
-    target_stgcn_runs = [
-        ("Centralized (Upper-bound)", "centralized", "none", "Adam", "checkpoints/stgcn_centralized_central_none_seed42_20261120_192929.pt"),
-        ("FedAvg (Spatial Skew)", "federated", "spatial_skew", "FedAvg", "checkpoints/stgcn_federated_spatial_skew_fedavg_seed42_20261120_220936.pt"),
-        ("FedProx (Spatial Skew)", "federated", "spatial_skew", "FedProx", "checkpoints/stgcn_federated_spatial_skew_fedprox_seed42_20261120_205246.pt"),
-        ("Local (Spatial Skew - Lower)", "local", "spatial_skew", "Adam", "checkpoints/stgcn_local_spatial_skew_none_seed42_20261120_214830.pt"),
-        ("FedAvg (Temporal Shift)", "federated", "temporal_shift", "FedAvg", "checkpoints/stgcn_federated_temporal_shift_fedavg_seed42_20261120_212752.pt"),
-        ("FedProx (Temporal Shift)", "federated", "temporal_shift", "FedProx", "checkpoints/stgcn_federated_temporal_shift_fedprox_seed42_20261120_195849.pt"),
+    target_specs = [
+        ("Centralized (Upper-bound)", "centralized", "none", "Adam"),
+        ("FedAvg (Spatial Skew)", "federated", "spatial_skew", "FedAvg"),
+        ("FedProx (Spatial Skew)", "federated", "spatial_skew", "FedProx"),
+        ("Local (Spatial Skew - Lower)", "local", "spatial_skew", "Adam"),
+        ("FedAvg (Temporal Shift)", "federated", "temporal_shift", "FedAvg"),
+        ("FedProx (Temporal Shift)", "federated", "temporal_shift", "FedProx"),
     ]
 
     horizon_table_rows = []
@@ -107,9 +144,14 @@ def evaluate_stgcn_models_horizons(
 
     print("\n[ĐÁNH GIÁ ĐA CHÂN TRỜI] Đang tính toán sai số tại 15m, 30m, 60m cho các mô hình STGCN...")
 
-    for display_label, mode, scenario, algo, ckpt_path in target_stgcn_runs:
-        if not os.path.exists(ckpt_path):
-            print(f"  ! Bỏ qua {display_label}: không tìm thấy checkpoint {ckpt_path}")
+    for display_label, mode, scenario, algo in target_specs:
+        rname = find_latest_run_name(logs_dict, "STGCN", mode, scenario, algo)
+        ckpt_path = ""
+        if rname and rname in logs_dict:
+            raw_ckpt = logs_dict[rname].get("checkpoint_path", "")
+            ckpt_path = raw_ckpt.replace("\\", os.sep) if raw_ckpt else os.path.join("checkpoints", f"{rname}.pt")
+        if not ckpt_path or not os.path.exists(ckpt_path):
+            print(f"  ! Bỏ qua {display_label}: không tìm thấy checkpoint ({ckpt_path or 'chưa có log'})")
             continue
 
         print(f"  + Đang suy luận: {display_label} ...")
@@ -219,12 +261,28 @@ def compute_local_val_baselines(
     logs_dict: Dict[str, Dict[str, Any]],
     cache_dir: str = "logs",
 ) -> Dict[str, float]:
-    """Tính toán (hoặc nạp từ cache) Validation MAE toàn cục của các checkpoint Local STGCN."""
+    """Tính Validation MAE dự phòng cho các log Local cũ chưa có history theo từng epoch."""
+    target_locals = [
+        rname
+        for rname in (
+            find_latest_run_name(logs_dict, "STGCN", "local", "spatial_skew", "none"),
+            find_latest_run_name(logs_dict, "STGCN", "local", "temporal_shift", "none"),
+        )
+        if rname and len(logs_dict[rname].get("history", [])) == 0
+    ]
+
+    if not target_locals:
+        return {}
+
     cache_path = os.path.join(cache_dir, "local_val_baselines.json")
+    baselines: Dict[str, float] = {}
     if os.path.exists(cache_path):
         try:
             with open(cache_path, "r", encoding="utf-8") as f:
-                return json.load(f)
+                cached = json.load(f)
+            if all(rname in cached for rname in target_locals):
+                return cached
+            baselines.update(cached)
         except Exception:
             pass
 
@@ -235,20 +293,16 @@ def compute_local_val_baselines(
     val_y_real = denormalize(val_y, mean, std)
     adj_tensor = torch.as_tensor(adj_global, dtype=torch.float32)
 
-    target_locals = [
-        "stgcn_local_spatial_skew_none_seed42_20261120_214830",
-        "stgcn_local_temporal_shift_none_seed42_20261120_233626",
-    ]
-
-    baselines: Dict[str, float] = {}
     for rname in target_locals:
-        ckpt_path = os.path.join("checkpoints", f"{rname}.pt")
+        if rname in baselines:
+            continue
+        raw_ckpt = logs_dict[rname].get("checkpoint_path", "")
+        ckpt_path = raw_ckpt.replace("\\", os.sep) if raw_ckpt else os.path.join("checkpoints", f"{rname}.pt")
         if not os.path.exists(ckpt_path):
-            if rname in logs_dict:
-                baselines[rname] = float(logs_dict[rname].get("test_metrics", {}).get("MAE", float("nan")))
+            baselines[rname] = float(logs_dict[rname].get("test_metrics", {}).get("MAE", float("nan")))
             continue
 
-        print(f"  + Đang tính Validation MAE toàn cục cho mốc tham chiếu Local: {rname} ...")
+        print(f"  + Đang tính Validation MAE toàn cục dự phòng cho log Local cũ: {rname} ...")
         ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
         local_weights = ckpt["local_models"]
 
@@ -281,7 +335,7 @@ def plot_real_convergence(
     report_dir: str,
     local_val_baselines: Optional[Dict[str, float]] = None,
 ):
-    """Vẽ đường cong hội tụ so sánh giữa Centralized, Local (baseline ngang), FedAvg, FedProx."""
+    """Vẽ đường cong hội tụ so sánh giữa Centralized, Local, FedAvg, FedProx từ history thực tế."""
     os.makedirs(report_dir, exist_ok=True)
     save_path = os.path.join(report_dir, "convergence_comparison.png")
 
@@ -294,24 +348,24 @@ def plot_real_convergence(
         "FedProx (mu=0.01)":         {"color": "#d95f02", "linestyle": "-", "linewidth": 2.2},
     }
 
-    # Danh sách file STGCN
+    # Tự động tìm run_name mới nhất (ưu tiên log có history đầy đủ)
     spatial_runs = {
-        "Centralized (Upper-bound)": "stgcn_centralized_central_none_seed42_20261120_192929",
-        "Local (Lower-bound)":       "stgcn_local_spatial_skew_none_seed42_20261120_214830",
-        "FedAvg":                    "stgcn_federated_spatial_skew_fedavg_seed42_20261120_220936",
-        "FedProx (mu=0.01)":         "stgcn_federated_spatial_skew_fedprox_seed42_20261120_205246",
+        "Centralized (Upper-bound)": find_latest_run_name(logs_dict, "STGCN", "centralized", "none", "none"),
+        "Local (Lower-bound)":       find_latest_run_name(logs_dict, "STGCN", "local", "spatial_skew", "none"),
+        "FedAvg":                    find_latest_run_name(logs_dict, "STGCN", "federated", "spatial_skew", "FedAvg"),
+        "FedProx (mu=0.01)":         find_latest_run_name(logs_dict, "STGCN", "federated", "spatial_skew", "FedProx"),
     }
 
     temporal_runs = {
-        "Centralized (Upper-bound)": "stgcn_centralized_central_none_seed42_20261120_192929",
-        "Local (Lower-bound)":       "stgcn_local_temporal_shift_none_seed42_20261120_233626",
-        "FedAvg":                    "stgcn_federated_temporal_shift_fedavg_seed42_20261120_212752",
-        "FedProx (mu=0.01)":         "stgcn_federated_temporal_shift_fedprox_seed42_20261120_195849",
+        "Centralized (Upper-bound)": find_latest_run_name(logs_dict, "STGCN", "centralized", "none", "none"),
+        "Local (Lower-bound)":       find_latest_run_name(logs_dict, "STGCN", "local", "temporal_shift", "none"),
+        "FedAvg":                    find_latest_run_name(logs_dict, "STGCN", "federated", "temporal_shift", "FedAvg"),
+        "FedProx (mu=0.01)":         find_latest_run_name(logs_dict, "STGCN", "federated", "temporal_shift", "FedProx"),
     }
 
-    def _plot_panel(ax, runs_map: Dict[str, str], panel_title: str, show_ylabel: bool = True):
+    def _plot_panel(ax, runs_map: Dict[str, Optional[str]], panel_title: str, show_ylabel: bool = True):
         for label, rname in runs_map.items():
-            if rname not in logs_dict:
+            if not rname or rname not in logs_dict:
                 continue
             st = styles.get(label, {})
             hist = logs_dict[rname].get("history", [])
@@ -320,7 +374,7 @@ def plot_real_convergence(
                 x_axis = range(1, len(val_maes) + 1)
                 ax.plot(x_axis, val_maes, label=label, **st, alpha=0.9)
             else:
-                # Vẽ đường tham chiếu ngang (Horizontal Baseline) khi chế độ Local không chạy theo round
+                # Dự phòng cho log cũ chưa ghi history theo epoch: vẽ đường tham chiếu ngang
                 baseline_val = None
                 if local_val_baselines and rname in local_val_baselines:
                     baseline_val = local_val_baselines[rname]
@@ -360,17 +414,17 @@ def plot_real_fairness_distribution(logs_dict: Dict[str, Dict[str, Any]], report
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6), sharey=True)
 
     spatial_keys = [
-        ("Centralized", "stgcn_centralized_central_none_seed42_20261120_192929"),
-        ("Local",       "stgcn_local_spatial_skew_none_seed42_20261120_214830"),
-        ("FedAvg",      "stgcn_federated_spatial_skew_fedavg_seed42_20261120_220936"),
-        ("FedProx",     "stgcn_federated_spatial_skew_fedprox_seed42_20261120_205246"),
+        ("Centralized", find_latest_run_name(logs_dict, "STGCN", "centralized", "none", "none")),
+        ("Local",       find_latest_run_name(logs_dict, "STGCN", "local", "spatial_skew", "none")),
+        ("FedAvg",      find_latest_run_name(logs_dict, "STGCN", "federated", "spatial_skew", "FedAvg")),
+        ("FedProx",     find_latest_run_name(logs_dict, "STGCN", "federated", "spatial_skew", "FedProx")),
     ]
 
     temporal_keys = [
-        ("Centralized", "stgcn_centralized_central_none_seed42_20261120_192929"),
-        ("Local",       "stgcn_local_temporal_shift_none_seed42_20261120_233626"),
-        ("FedAvg",      "stgcn_federated_temporal_shift_fedavg_seed42_20261120_212752"),
-        ("FedProx",     "stgcn_federated_temporal_shift_fedprox_seed42_20261120_195849"),
+        ("Centralized", find_latest_run_name(logs_dict, "STGCN", "centralized", "none", "none")),
+        ("Local",       find_latest_run_name(logs_dict, "STGCN", "local", "temporal_shift", "none")),
+        ("FedAvg",      find_latest_run_name(logs_dict, "STGCN", "federated", "temporal_shift", "FedAvg")),
+        ("FedProx",     find_latest_run_name(logs_dict, "STGCN", "federated", "temporal_shift", "FedProx")),
     ]
 
     palette = ["#bcbddc", "#fdae6b", "#a1d99b", "#9ecae1"]

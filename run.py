@@ -360,6 +360,8 @@ class BenchmarkTrainer(FederatedTrainer):
         self,
         client_loaders: List[DataLoader],
         epochs: Optional[int] = None,
+        val_loader: Optional[DataLoader] = None,
+        eval_fn: Optional[Any] = None,
     ) -> List[nn.Module]:
         """Huấn luyện độc lập tại từng Client (Local Learning - Lower-bound)."""
         local_epochs = epochs if epochs is not None else self.config.get("epochs", 10)
@@ -368,6 +370,13 @@ class BenchmarkTrainer(FederatedTrainer):
 
         trained_models = []
         self.history = []
+        self.best_val_mae = float("inf")
+        self.best_step = 0
+
+        epoch_train_losses: List[List[float]] = [[] for _ in range(local_epochs)]
+        epoch_val_maes: List[List[float]] = [[] for _ in range(local_epochs)]
+        epoch_val_rmses: List[List[float]] = [[] for _ in range(local_epochs)]
+        epoch_val_mapes: List[List[float]] = [[] for _ in range(local_epochs)]
 
         print(f"\n--- Bắt đầu huấn luyện Local Learning ({len(client_loaders)} Clients, {local_epochs} Epochs) ---")
         for i, loader in enumerate(client_loaders):
@@ -375,6 +384,9 @@ class BenchmarkTrainer(FederatedTrainer):
             client_model = self._create_client_model(i).to(self.device)
             optimizer = torch.optim.Adam(client_model.parameters(), lr=lr, weight_decay=weight_decay)
             criterion = nn.MSELoss()
+
+            best_client_val_mae = float("inf")
+            best_client_state = copy.deepcopy(client_model.state_dict())
 
             for epoch in range(local_epochs):
                 client_model.train()
@@ -391,10 +403,52 @@ class BenchmarkTrainer(FederatedTrainer):
                     total_loss += loss.item() * batch_x.size(0)
 
                 epoch_loss = total_loss / len(loader.dataset)
-                if (epoch + 1) == local_epochs or (epoch + 1) % max(1, local_epochs // 3) == 0:
+                epoch_train_losses[epoch].append(epoch_loss)
+
+                is_milestone = (
+                    epoch == 0
+                    or (epoch + 1) == local_epochs
+                    or (epoch + 1) % max(1, local_epochs // 5) == 0
+                )
+
+                if val_loader is not None and eval_fn is not None:
+                    val_metrics = eval_fn(client_model, val_loader)
+                    epoch_val_maes[epoch].append(val_metrics["MAE"])
+                    epoch_val_rmses[epoch].append(val_metrics["RMSE"])
+                    epoch_val_mapes[epoch].append(val_metrics["MAPE"])
+
+                    if val_metrics["MAE"] < best_client_val_mae:
+                        best_client_val_mae = val_metrics["MAE"]
+                        best_client_state = copy.deepcopy(client_model.state_dict())
+
+                    if is_milestone:
+                        print(
+                            f"  Client {i} - Epoch [{epoch+1:02d}/{local_epochs:02d}] - "
+                            f"Loss: {epoch_loss:.4f} | Val MAE: {val_metrics['MAE']:.4f} mph"
+                        )
+                elif is_milestone:
                     print(f"  Client {i} - Epoch [{epoch+1:02d}/{local_epochs:02d}] - Loss: {epoch_loss:.4f}")
 
+            if val_loader is not None and eval_fn is not None:
+                client_model.load_state_dict(best_client_state)
+
             trained_models.append(client_model)
+
+        for epoch in range(local_epochs):
+            record: Dict[str, Any] = {
+                "epoch": epoch + 1,
+                "train_loss": float(np.mean(epoch_train_losses[epoch])),
+            }
+            if epoch_val_maes[epoch]:
+                mean_val_mae = float(np.mean(epoch_val_maes[epoch]))
+                record["val_mae"] = mean_val_mae
+                record["val_rmse"] = float(np.mean(epoch_val_rmses[epoch]))
+                record["val_mape"] = float(np.mean(epoch_val_mapes[epoch]))
+                record["per_client_val_mae"] = [float(v) for v in epoch_val_maes[epoch]]
+                if mean_val_mae < self.best_val_mae:
+                    self.best_val_mae = mean_val_mae
+                    self.best_step = epoch + 1
+            self.history.append(record)
 
         return trained_models
 
@@ -775,6 +829,8 @@ def main():
         local_models = trainer.train_local(
             client_loaders=client_loaders,
             epochs=local_epochs_target,
+            val_loader=val_loader,
+            eval_fn=eval_fn,
         )
 
     # 6. Đánh giá cuối cùng trên Test Loader
