@@ -363,6 +363,8 @@ class BenchmarkTrainer(FederatedTrainer):
         self,
         client_loaders: List[DataLoader],
         epochs: Optional[int] = None,
+        val_loader: Optional[DataLoader] = None,
+        eval_fn: Optional[Any] = None,
     ) -> List[nn.Module]:
         """Huấn luyện độc lập tại từng Client (Local Learning - Lower-bound)."""
         local_epochs = epochs if epochs is not None else self.config.get("epochs", 10)
@@ -371,6 +373,13 @@ class BenchmarkTrainer(FederatedTrainer):
 
         trained_models = []
         self.history = []
+        self.best_val_mae = float("inf")
+        self.best_step = 0
+
+        epoch_train_losses: List[List[float]] = [[] for _ in range(local_epochs)]
+        epoch_val_maes: List[List[float]] = [[] for _ in range(local_epochs)]
+        epoch_val_rmses: List[List[float]] = [[] for _ in range(local_epochs)]
+        epoch_val_mapes: List[List[float]] = [[] for _ in range(local_epochs)]
 
         print(f"\n--- Bắt đầu huấn luyện Local Learning ({len(client_loaders)} Clients, {local_epochs} Epochs) ---")
         for i, loader in enumerate(client_loaders):
@@ -378,6 +387,9 @@ class BenchmarkTrainer(FederatedTrainer):
             client_model = self._create_client_model(i).to(self.device)
             optimizer = torch.optim.Adam(client_model.parameters(), lr=lr, weight_decay=weight_decay)
             criterion = nn.MSELoss()
+
+            best_client_val_mae = float("inf")
+            best_client_state = copy.deepcopy(client_model.state_dict())
 
             for epoch in range(local_epochs):
                 client_model.train()
@@ -394,10 +406,52 @@ class BenchmarkTrainer(FederatedTrainer):
                     total_loss += loss.item() * batch_x.size(0)
 
                 epoch_loss = total_loss / len(loader.dataset)
-                if (epoch + 1) == local_epochs or (epoch + 1) % max(1, local_epochs // 3) == 0:
+                epoch_train_losses[epoch].append(epoch_loss)
+
+                is_milestone = (
+                    epoch == 0
+                    or (epoch + 1) == local_epochs
+                    or (epoch + 1) % max(1, local_epochs // 5) == 0
+                )
+
+                if val_loader is not None and eval_fn is not None:
+                    val_metrics = eval_fn(client_model, val_loader)
+                    epoch_val_maes[epoch].append(val_metrics["MAE"])
+                    epoch_val_rmses[epoch].append(val_metrics["RMSE"])
+                    epoch_val_mapes[epoch].append(val_metrics["MAPE"])
+
+                    if val_metrics["MAE"] < best_client_val_mae:
+                        best_client_val_mae = val_metrics["MAE"]
+                        best_client_state = copy.deepcopy(client_model.state_dict())
+
+                    if is_milestone:
+                        print(
+                            f"  Client {i} - Epoch [{epoch+1:02d}/{local_epochs:02d}] - "
+                            f"Loss: {epoch_loss:.4f} | Val MAE: {val_metrics['MAE']:.4f} mph"
+                        )
+                elif is_milestone:
                     print(f"  Client {i} - Epoch [{epoch+1:02d}/{local_epochs:02d}] - Loss: {epoch_loss:.4f}")
 
+            if val_loader is not None and eval_fn is not None:
+                client_model.load_state_dict(best_client_state)
+
             trained_models.append(client_model)
+
+        for epoch in range(local_epochs):
+            record: Dict[str, Any] = {
+                "epoch": epoch + 1,
+                "train_loss": float(np.mean(epoch_train_losses[epoch])),
+            }
+            if epoch_val_maes[epoch]:
+                mean_val_mae = float(np.mean(epoch_val_maes[epoch]))
+                record["val_mae"] = mean_val_mae
+                record["val_rmse"] = float(np.mean(epoch_val_rmses[epoch]))
+                record["val_mape"] = float(np.mean(epoch_val_mapes[epoch]))
+                record["per_client_val_mae"] = [float(v) for v in epoch_val_maes[epoch]]
+                if mean_val_mae < self.best_val_mae:
+                    self.best_val_mae = mean_val_mae
+                    self.best_step = epoch + 1
+            self.history.append(record)
 
         return trained_models
 
@@ -778,6 +832,8 @@ def main():
         local_models = trainer.train_local(
             client_loaders=client_loaders,
             epochs=local_epochs_target,
+            val_loader=val_loader,
+            eval_fn=eval_fn,
         )
 
     # 6. Đánh giá cuối cùng trên Test Loader
@@ -801,79 +857,38 @@ def main():
 
     elif mode == "local":
         assert local_models is not None
-        print(f"Đang đánh giá {len(local_models)} Client Models trên Test Set...")
+        print(f"Đang đánh giá toàn cục {len(local_models)} Client Models trên toàn bộ 207 nút (Global Test Set)...")
         client_test_maes = []
         client_test_rmses = []
         client_test_mapes = []
-        full_per_node_mae = [0.0] * 207
+        client_per_node_maes = []
 
-        if scenario == "spatial_skew":
-            for idx, c_model in enumerate(local_models):
-                node_indices = client_node_indices_dict[idx]
-                _, sub_adj = client_subgraphs[idx]
+        for idx, c_model in enumerate(local_models):
+            c_metrics = evaluate_model(
+                model=c_model,
+                loader=test_loader,
+                device=device,
+                mean=mean,
+                std=std,
+                adj=adj_global,
+            )
+            client_test_maes.append(c_metrics["MAE"])
+            client_test_rmses.append(c_metrics["RMSE"])
+            client_test_mapes.append(c_metrics["MAPE"])
+            client_per_node_maes.append(c_metrics["per_node_mae"])
+            print(f"   [Client {idx}] Global MAE: {c_metrics['MAE']:.4f} mph | RMSE: {c_metrics['RMSE']:.4f} | MAPE: {c_metrics['MAPE']:.2f}%")
 
-                c_test_x = test_x[:, :, node_indices, :]
-                c_test_y = test_y[:, :, node_indices, :]
+        # Trung bình cộng chỉ số đánh giá toàn cục của các client độc lập
+        avg_per_node_mae = np.mean(client_per_node_maes, axis=0).tolist()
 
-                c_test_loader = DataLoader(
-                    TensorDataset(
-                        torch.from_numpy(np.asarray(c_test_x, dtype=np.float32)),
-                        torch.from_numpy(np.asarray(c_test_y, dtype=np.float32)),
-                    ),
-                    batch_size=batch_size,
-                    shuffle=False,
-                )
+        test_metrics = {
+            "MAE": float(np.mean(client_test_maes)),
+            "RMSE": float(np.mean(client_test_rmses)),
+            "MAPE": float(np.mean(client_test_mapes)),
+            "per_node_mae": avg_per_node_mae,
+        }
 
-                c_metrics = evaluate_model(
-                    model=c_model,
-                    loader=c_test_loader,
-                    device=device,
-                    mean=mean,
-                    std=std,
-                    adj=sub_adj,
-                )
-                client_test_maes.append(c_metrics["MAE"])
-                client_test_rmses.append(c_metrics["RMSE"])
-                client_test_mapes.append(c_metrics["MAPE"])
-
-                # Điền per-node MAE
-                for local_i, global_i in enumerate(node_indices):
-                    full_per_node_mae[global_i] = c_metrics["per_node_mae"][local_i]
-
-            test_metrics = {
-                "MAE": float(np.mean(client_test_maes)),
-                "RMSE": float(np.mean(client_test_rmses)),
-                "MAPE": float(np.mean(client_test_mapes)),
-                "per_node_mae": full_per_node_mae,
-            }
-
-        else:  # temporal_shift
-            client_per_node_maes = []
-            for c_model in local_models:
-                c_metrics = evaluate_model(
-                    model=c_model,
-                    loader=test_loader,
-                    device=device,
-                    mean=mean,
-                    std=std,
-                    adj=adj_global,
-                )
-                client_test_maes.append(c_metrics["MAE"])
-                client_test_rmses.append(c_metrics["RMSE"])
-                client_test_mapes.append(c_metrics["MAPE"])
-                client_per_node_maes.append(c_metrics["per_node_mae"])
-
-            # Trung bình cộng per_node_mae của toàn bộ các client độc lập
-            avg_per_node_mae = np.mean(client_per_node_maes, axis=0).tolist()
-
-            test_metrics = {
-                "MAE": float(np.mean(client_test_maes)),
-                "RMSE": float(np.mean(client_test_rmses)),
-                "MAPE": float(np.mean(client_test_mapes)),
-                "per_node_mae": avg_per_node_mae,
-            }
-
-        print(f"\n>>> KẾT QUẢ TEST TRUNG BÌNH (LOCAL BENCHMARK) <<<")
+        print(f"\n>>> KẾT QUẢ TEST TOÀN CỤC TRUNG BÌNH (LOCAL BENCHMARK) <<<")
         print(f"Mean MAE  : {test_metrics['MAE']:.4f} mph")
         print(f"Mean RMSE : {test_metrics['RMSE']:.4f} mph")
         print(f"Mean MAPE : {test_metrics['MAPE']:.2f}%")
