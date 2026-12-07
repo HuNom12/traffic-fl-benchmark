@@ -339,7 +339,7 @@ def plot_real_convergence(
     os.makedirs(report_dir, exist_ok=True)
     save_path = os.path.join(report_dir, "convergence_comparison.png")
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 5.5))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 5.5), sharey=True)
 
     styles = {
         "Centralized (Upper-bound)": {"color": "#7570b3", "linestyle": ":", "linewidth": 2.2},
@@ -397,7 +397,7 @@ def plot_real_convergence(
         ax.legend(loc="best", frameon=True, fontsize=9)
 
     _plot_panel(ax1, spatial_runs, "(a) Kịch Bản Spatial Skew (Lệch Không Gian)", show_ylabel=True)
-    _plot_panel(ax2, temporal_runs, "(b) Kịch Bản Temporal Shift (Lệch Thời Gian)", show_ylabel=True)
+    _plot_panel(ax2, temporal_runs, "(b) Kịch Bản Temporal Shift (Lệch Thời Gian)", show_ylabel=False)
 
     plt.suptitle("Đường Cong Hội Tụ So Sánh Giữa Các Chế Độ Học (Mô hình STGCN)", fontsize=14, fontweight="bold", y=0.98)
     plt.tight_layout()

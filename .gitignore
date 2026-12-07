@@ -28,6 +28,7 @@ logs/*
 wandb/
 runs/
 *.log
+reports/*
 
 # Checkpoints
 checkpoints/*
