@@ -1,0 +1,28 @@
+\section{Kiến thức và công nghệ nền tảng}
+\subsection{Bài toán dự báo giao thông không gian - thời gian}
+Dự báo giao thông không gian - thời gian (Spatio-Temporal Traffic Forecasting) là quá trình ước lượng các trạng thái giao thông trong tương lai (như vận tốc, lưu lượng) dựa trên dữ liệu lịch sử thu thập được từ các mạng lưới cảm biến. Dữ liệu này mang hai đặc tính cốt lõi: 
+\begin{itemize}
+    \item Tính phụ thuộc thời gian (Temporal Dependency): Trạng thái giao thông tại một thời điểm chịu ảnh hưởng mạnh mẽ từ các thời điểm trong quá khứ và có tính chu kỳ rõ rệt (chu kỳ ngày/đêm, giờ cao điểm và thấp điểm).
+    \item Tính phụ thuộc không gian (Spatial Dependency): Sự di chuyển của các phương tiện bị ràng buộc bởi cấu trúc tô-pô của mạng lưới đường bộ. Tình trạng ùn tắc tại một nút giao thông (Node) sẽ lan truyền và ảnh hưởng trực tiếp đến các nút giao thông lân cận. Trong nghiên cứu này, cấu trúc không gian được biểu diễn dưới dạng đồ thị $G = (V, E, W)$, trong đó $V$ là tập hợp các trạm cảm biến, $E$ là tập các cạnh kết nối, và $W$ là ma trận kề (Adjacency Matrix) thể hiện độ tương quan khoảng cách giữa các trạm.
+\end{itemize}
+\subsection{Các mô hình học sâu nền tảng}
+Để giải quyết bài toán trên, đề tài áp dụng và đối sánh hai nhóm kiến trúc học sâu chính:
+\begin{itemize}
+    \item \textbf{Mô hình chuỗi thời gian (Temporal Baseline - GRU):} Gated Recurrent Unit (GRU) là một biến thể tối ưu của mạng nơ-ron hồi quy (RNN), có khả năng nắm bắt hiệu quả các phụ thuộc dài hạn trong chuỗi thời gian mà không gặp hiện tượng triệt tiêu gradient. Trong đề tài, GRU đóng vai trò là baseline xử lý độc lập từng Node mà không xét đến yếu tố đồ thị không gian.
+    \item \textbf{Mô hình đồ thị không gian - thời gian (STGCN):} Spatio-Temporal Graph Convolutional Network (STGCN) là kiến trúc trích xuất đồng thời đặc trưng không gian và thời gian thông qua cấu trúc khối "Sandwich" đặc trưng. Khối này bao gồm hai lớp tích chập thời gian 1D (Temporal Gated Conv) kẹp giữa một lớp tích chập đồ thị (Spatial Graph Conv). Phép nhân chập đồ thị được thực hiện dựa trên ma trận Laplacian chuẩn hóa, giúp tổng hợp thông tin từ các cảm biến lân cận một cách tối ưu và tiết kiệm tài nguyên tính toán.
+\end{itemize}
+\subsection{Học liên bang và tính dị biệt dữ liệu (Non-iid)}
+\textbf{Học liên bang (Federated Learning - FL):} Là phương pháp học máy phân tán cho phép các nút giao thông (Client/Node) tự huấn luyện mô hình dự báo cục bộ trên tập dữ liệu riêng, sau đó chỉ chia sẻ trọng số (weights) hoặc gradient về máy chủ trung tâm (Server) để tổng hợp ra mô hình toàn cục (Global Model). Cơ chế này giúp giải quyết bài toán bảo mật dữ liệu và tối ưu chi phí băng thông truyền tải. Đề tài áp dụng hai thuật toán tổng hợp cốt lõi là FedAvg (cộng gộp trung bình) và FedProx (bổ sung số hạng Proximal Term vào hàm mất mát để giới hạn độ lệch trọng số).
+
+\textbf{Dữ liệu Non-IID:} Trong môi trường giao thông thực tế, phân phối dữ liệu giữa các Node là không đồng nhất và độc lập (Non-IID). Đề tài tập trung giải quyết hai dạng Non-IID chính:
+\begin{itemize}
+    \item \textbf{Spatial Skew (Lệch không gian):} Sự chênh lệch về dải vận tốc và lưu lượng giữa các trạm (ví dụ: trạm trung tâm ùn tắc so với trạm ngoại ô thông thoáng).
+    \item \textbf{Temporal Shift (Lệch pha thời gian):} Sự sai khác về chu kỳ giờ cao điểm giữa các khu vực. Đặc thù Non-IID này gây ra hiện tượng phân kỳ trọng số (weight divergence) khi huấn luyện FL, làm suy giảm độ chính xác của mô hình toàn cục.
+\end{itemize}
+\subsection{Công nghệ và bộ dữ liệu phát triển}
+\begin{itemize}
+    \item \textbf{Bộ dữ liệu METR-LA:} Đề tài sử dụng bộ dữ liệu chuẩn học thuật METR-LA được lưu trữ trên Hugging Face. Tập dữ liệu này chứa thông tin vận tốc giao thông đo đạc từ 207 trạm cảm biến tại Los Angeles với chu kỳ 5 phút, cung cấp cấu trúc đồ thị lý tưởng để mô phỏng phân hoạch Non-IID cho hệ thống phân tán.
+    \item \textbf{Công cụ lập trình:} Toàn bộ pipeline tiền xử lý, định hình Spatio-Temporal Tensor (cửa sổ trượt trích xuất 12 bước quá khứ dự báo 12 bước tương lai) và huấn luyện mô hình được xây dựng trên ngôn ngữ Python, sử dụng các framework học sâu chuyên dụng là PyTorch và PyTorch Geometric.
+\end{itemize}
+\subsection{Kết chương}
+Chương 2 đã trình bày tổng quan các nền tảng lý thuyết cốt lõi phục vụ cho đồ án, từ bản chất của bài toán dự báo giao thông không gian - thời gian, cấu trúc các mô hình học sâu STGCN và GRU, cho đến các khái niệm về Học liên bang và rào cản dữ liệu Non-IID. Các kiến thức về ma trận kề, phương pháp chuẩn hóa dữ liệu và công cụ PyTorch chính là cơ sở luận vững chắc và đầy đủ để tiến hành hiện thực hóa các thuật toán tiền xử lý, phân mảnh dữ liệu (partitioning) và triển khai các mô hình dự báo phân tán trong các chương tiếp theo của báo cáo.

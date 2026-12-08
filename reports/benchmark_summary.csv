@@ -1,0 +1,22 @@
+Model,Mode,Algorithm,Scenario,MAE (mph),RMSE (mph),MAPE (%),Worst-Node MAE,Worst-Decile MAE,Fairness Gap
+GRU,centralized,Adam,Global,4.8121,9.4742,13.03,8.8579,7.5765,2.6648
+GRU,federated,FedAvg,spatial_skew,5.6283,9.5262,13.67,9.7643,7.8892,2.0754
+GRU,federated,FedProx,spatial_skew,5.5562,9.9401,13.62,9.4000,7.8967,2.0972
+GRU,federated,FedAvg,temporal_shift,4.9189,9.3617,12.98,8.9769,7.5015,2.3222
+GRU,federated,FedProx,temporal_shift,4.9071,9.6880,12.82,8.7477,7.5075,2.4839
+GRU,local,Adam,spatial_skew,6.3934,10.5861,14.88,9.9027,8.4821,1.8283
+GRU,local,Adam,temporal_shift,4.8206,9.7296,12.72,8.5680,7.4877,2.6401
+LSTM,centralized,Adam,Global,4.8074,9.8641,12.41,8.4254,7.3885,2.5914
+LSTM,federated,FedAvg,spatial_skew,6.5191,10.1134,14.76,10.0655,8.5338,1.8240
+LSTM,federated,FedProx,spatial_skew,5.4115,9.9811,13.48,9.3319,7.7998,2.1619
+LSTM,federated,FedAvg,temporal_shift,4.8121,9.2381,12.74,8.9099,7.4191,2.4045
+LSTM,federated,FedProx,temporal_shift,4.8945,9.6628,12.98,8.9060,7.5934,2.5538
+LSTM,local,Adam,spatial_skew,6.5683,10.9386,15.11,10.0774,8.6709,1.7744
+LSTM,local,Adam,temporal_shift,4.8417,9.8073,12.80,8.6498,7.5331,2.6484
+STGCN,centralized,Adam,Global,4.4322,8.8509,11.68,8.1212,6.8673,2.6137
+STGCN,federated,FedAvg,spatial_skew,6.0452,9.7577,14.13,10.1286,8.5170,2.0634
+STGCN,federated,FedProx,spatial_skew,5.8625,9.8777,14.91,11.6415,8.8616,2.2006
+STGCN,federated,FedAvg,temporal_shift,4.4533,8.8468,11.63,7.9538,6.8007,2.5038
+STGCN,federated,FedProx,temporal_shift,4.6150,9.2628,11.89,7.9892,6.9737,2.4708
+STGCN,local,Adam,spatial_skew,7.5609,11.5749,18.00,13.8181,10.5306,1.9621
+STGCN,local,Adam,temporal_shift,4.6604,9.4578,12.23,8.2674,7.1469,2.5637

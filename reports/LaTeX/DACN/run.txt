@@ -1,0 +1,11 @@
+subst Z: (Get-Location).Path
+try {
+    Push-Location Z:\
+    pdflatex -interaction=nonstopmode -file-line-error main.tex
+    biber main
+    pdflatex -interaction=nonstopmode -file-line-error main.tex
+    pdflatex -interaction=nonstopmode -file-line-error main.tex
+} finally {
+    Pop-Location
+    subst Z: /D
+}
