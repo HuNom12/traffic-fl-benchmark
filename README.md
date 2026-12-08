@@ -1,6 +1,6 @@
 # Traffic FL Benchmark 
 
-Hệ thống Benchmark Federated Learning (Học liên kết) cho bài toán dự báo chuỗi thời gian không-thời gian trên mạng lưới giao thông (Spatio-Temporal Traffic Forecasting trên tập dữ liệu PeMS).
+Hệ thống Benchmark Federated Learning (Học liên kết) cho bài toán dự báo chuỗi thời gian không-thời gian trên mạng lưới giao thông (Spatio-Temporal Traffic Forecasting trên tập dữ liệu METR-LA).
 
 ---
 
@@ -34,6 +34,7 @@ traffic-fl-benchmark/
 │       ├── metrics.py        # Các hàm đánh giá (MAE, RMSE, MAPE)
 │       └── post_process.py   # Xử lý hậu kỳ, tính Fairness metrics, đa chân trời & trực quan hóa
 ├── reports/                  # Báo cáo tổng hợp (.md, .csv) & biểu đồ khoa học (.png)
+│   └── LaTeX/                # Báo cáo đồ án dưới dạng LaTeX
 ├── run.py                    # Script điều phối huấn luyện (Centralized, Local, Federated)
 ├── generate_reports.py       # Script tự động tổng hợp benchmark & xuất biểu đồ từ log
 └── tests/                    # Bộ kiểm thử đơn vị mô-đun

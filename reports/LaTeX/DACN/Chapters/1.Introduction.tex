@@ -1,30 +1,46 @@
 \section{Giới thiệu}
-\subsection{Động cơ của đề tài}
-Sự bùng nổ của quá trình đô thị hóa đặt ra bài toán hóc búa về quản lý ùn tắc và tối ưu hóa luồng phương tiện. Các mô hình học sâu hiện đại như STGCN \cite{yu2018stgcn} hay DCRNN \cite{li2018dcrnn_traffic} đã chứng minh hiệu năng vượt trội trong việc dự báo giao thông nhờ khả năng nắm bắt đồng thời chu kỳ thời gian và sự phụ thuộc không gian. Tuy nhiên, các giải pháp truyền thống đều yêu cầu truyền tải toàn bộ dữ liệu thô về một trung tâm dữ liệu tập trung. Điều này vấp phải ba rào cản lớn: (1) Chi phí băng thông khổng lồ; (2) Rủi ro mất mát dữ liệu do độ trễ mạng; và (3) Các ràng buộc khắt khe về quyền riêng tư dữ liệu. 
 
-Mặc dù Học liên bang (Federated Learning - FL) có thể giải quyết các rào cản trên bằng cách học phân tán, nó lại gặp phải "rào cản Non-IID". Dữ liệu giao thông tại một nút ngoại ô thưa thớt hoàn toàn khác biệt về phân bố (Feature Skew) và pha thời gian (Temporal Shift) so với một ngã tư lõi trung tâm sầm uất. Hiện nay, các nghiên cứu về FL trong giao thông thường sử dụng các kịch bản phân chia dữ liệu không rõ ràng, khiến việc tái lập và đối sánh các thuật toán mới trở nên bất khả thi. Việc ứng dụng bộ dữ liệu chuẩn mực METR-LA được cộng đồng học thuật công nhận sẽ giúp cô lập các sai số do nhiễu dữ liệu thô, từ đó thiết lập một bộ Benchmark công khai, chuẩn hóa và minh bạch về phân phối Non-IID cho dự báo giao thông. Đây chính là nhu cầu cấp thiết và là động cơ chính của đề tài.   
+\subsection{Bối cảnh và động cơ của đề tài}
+Sự phát triển nhanh chóng của đô thị hóa đặt ra những thách thức lớn trong bài toán điều phối lưu thông và giảm thiểu ùn tắc tại các thành phố lớn. Trong Hệ thống Giao thông Thông minh (Intelligent Transportation Systems -- ITS), việc dự báo chính xác trạng thái giao thông theo các tầm thời gian khác nhau đóng vai trò nền tảng cho nhiều tác vụ vận hành: dự báo ngắn hạn $15$ phút phục vụ điều khiển đèn tín hiệu thích nghi, tầm $30$ phút hỗ trợ dẫn đường tránh ùn tắc theo thời gian thực, và tầm $60$ phút phục vụ phân luồng chiến lược tại trung tâm điều hành. Các mô hình học sâu trên đồ thị như DCRNN \cite{li2018dcrnn_traffic} và STGCN \cite{yu2018stgcn} đã chứng minh năng lực vượt trội nhờ khai thác đồng thời tính chu kỳ theo thời gian và sự lan truyền không gian trên mạng lưới đường bộ.
+
+Tuy nhiên, mô hình huấn luyện tập trung (Centralized Learning) truyền thống yêu cầu thu thập toàn bộ dữ liệu thô từ hàng trăm trạm cảm biến về một máy chủ duy nhất. Cách tiếp cận này bộc lộ ba rào cản lớn khi triển khai thực tế: (1) chi phí băng thông truyền tải chuỗi thời gian liên tục là rất cao; (2) độ trễ mạng dễ gây mất mát dữ liệu nhạy cảm theo thời gian; và (3) các rào cản về quyền riêng tư cũng như phân quyền sở hữu dữ liệu giữa các đơn vị quản lý hạ tầng khác nhau.
+
+Học liên bang (Federated Learning -- FL) \cite{mcmahan2017fedavg} giải quyết các hạn chế trên bằng cách giữ dữ liệu thô tại các nút cục bộ (Client) và chỉ trao đổi tham số mô hình với máy chủ điều phối (Server). Dù vậy, khi áp dụng FL vào dữ liệu giao thông, hệ thống phải đối mặt với \textit{tính dị biệt dữ liệu (Non-IID)} hai chiều đặc trưng: sự khác biệt về dải vận tốc giữa các vùng địa lý (\textit{Spatial Skew}) và sự lệch pha giờ cao điểm giữa các giai đoạn quan sát (\textit{Temporal Shift}). Đồng thời, khi phân chia mạng lưới cảm biến theo khu vực, các cạnh liên kết giữa các vùng bị cắt đứt làm phát sinh hiện tượng \textit{lệch cấu trúc đồ thị (Graph Topology Shift)}. Hiện nay, nhiều công trình FL giao thông sử dụng kịch bản phân chia dữ liệu không thống nhất và chỉ báo cáo sai số trung bình toàn mạng mà bỏ qua tính công bằng giữa các trạm cảm biến \cite{li2020qffl}. Xuất phát từ thực tế đó, việc xây dựng một bộ Benchmark chuẩn hóa, định lượng tường minh mức độ Non-IID và đảm bảo khả năng tái lập $100\%$ là động cơ cốt lõi của đề tài.
+
 \subsection{Mục tiêu}
-Đề tài nhằm đạt được các mục tiêu cụ thể sau: 
+Đề tài hướng tới bốn mục tiêu cụ thể và có thể kiểm chứng định lượng như sau:
 \begin{itemize}
-    \item Tích hợp bộ dữ liệu chuẩn METR-LA (thông qua nền tảng Hugging Face), xử lý chuẩn hóa và trích xuất đặc trưng chuỗi thời gian - không gian (Tensor) cùng ma trận kề (Adjacency Matrix).
-    \item Đề xuất các thuật toán phân hoạch mạng lưới 207 trạm cảm biến thành nhiều Node độc lập, mô phỏng sinh động sự dị biệt dữ liệu thông qua 2 kịch bản chính: Spatial Skew (lệch phân bố vận tốc) và Temporal Shift (lệch pha thời gian).
-    \item Cài đặt và thực nghiệm các mô hình dự báo baseline (GRU, STGCN) trên môi trường Học liên bang cơ bản (FedAvg) để lượng hóa sự suy giảm độ chính xác do tác động của dữ liệu Non-IID so với phương pháp học tập trung.
-    \item Đóng gói toàn bộ cấu hình, script chia dữ liệu, metric đánh giá thành một bộ Benchmark Artifact độc lập, đảm bảo khả năng tái lập 100\% cho cộng đồng nghiên cứu.
+    \item \textbf{Đặc tả và tiền xử lý dữ liệu chuẩn:} Phân tích sâu tập dữ liệu chuẩn học thuật METR-LA ($207$ cảm biến vòng từ tại Los Angeles, chu kỳ $5$ phút), chuẩn hóa thống nhất biến mục tiêu là vận tốc phương tiện (\textit{Traffic Speed}, đơn vị $\text{mph}$), tách biệt dữ liệu thiếu và giá trị $0$, đồng thời thiết kế quy trình tạo cửa sổ trượt và chuẩn hóa Z-score không rò rỉ dữ liệu theo thời gian.
+    \item \textbf{Mô hình hóa và định lượng kịch bản Non-IID:} Xây dựng thuật toán phân hoạch mạng lưới cảm biến thành $K = 5$ Client độc lập cho hai kịch bản tường minh là \textit{Spatial Skew} (dựa trên phân cụm phổ đồ thị \cite{vonluxburg2007spectral}) và \textit{Temporal Shift}, định lượng mức độ lệch phân phối bằng khoảng cách Wasserstein và đóng gói các chỉ số chia cố định (\texttt{splits/*.json}).
+    \item \textbf{Thực nghiệm đối sánh đa kiến trúc và đa chế độ học:} Triển khai và đánh giá đồng bộ $21$ luồng thực nghiệm trên ba mô hình (\textbf{GRU}, \textbf{LSTM}, \textbf{STGCN}) qua ba chế độ (\textbf{Centralized}, \textbf{Local}, và \textbf{Federated} với hai thuật toán \textbf{FedAvg} \cite{mcmahan2017fedavg} và \textbf{FedProx} \cite{li2020fedprox}) trên cả hai kịch bản Non-IID.
+    \item \textbf{Xây dựng khung đánh giá 3 chiều và bộ công cụ tái lập:} Đánh giá toàn diện trên ba trục gồm độ chính xác vật lý (Masked MAE, RMSE, MAPE), hiệu năng đa chân trời ($15$, $30$, $60$ phút) và tính công bằng toàn mạng (Worst-Node MAE, Worst-Decile MAE, Fairness Gap); đóng gói toàn bộ quy trình từ cấu hình YAML, huấn luyện đến tự động xuất báo cáo và biểu đồ khoa học.
 \end{itemize}
-\subsection{Phạm vi}
-Đề tài tập trung giải quyết bài toán dự báo ngắn hạn (từ 15 phút đến 60 phút) trên biến số vận tốc giao thông (Speed). Thay vì sử dụng dữ liệu thô chưa qua kiểm chứng, đồ án ưu tiên khai thác bộ dữ liệu METR-LA với quy mô 207 trạm cảm biến, chu kỳ 5 phút trải dài trong 4 tháng. Về mặt thuật toán, đề tài chỉ giới hạn ở việc triển khai kiến trúc học liên bang cơ bản (FedAvg) và các mô hình dự báo nền tảng. Trọng tâm của đồ án không nằm ở việc phát minh một thuật toán Federated Learning mới để chống Non-IID, mà nằm ở việc xây dựng một hệ quy chiếu và quy trình đo lường chuẩn xác.   
-\subsection{Ý nghĩa}
+
+\subsection{Phạm vi và giả định nghiên cứu}
+Về mặt dữ liệu và mô hình, đề tài tập trung vào bài toán dự báo ngắn hạn sử dụng cửa sổ lịch sử $12$ bước ($60$ phút) để dự báo $12$ bước tương lai ($60$ phút) trên biến vận tốc giao thông của tập METR-LA trong giai đoạn $4$ tháng quan sát. Hệ thống mô phỏng quá trình học phân tán với $5$ Client tham gia đầy đủ ở mỗi vòng giao tiếp.
+
+Về mặt thuật toán, đề tài giới hạn trong việc đối sánh các mô hình nền tảng đại diện cho hai nhóm kiến trúc (thuần chuỗi thời gian gồm GRU, LSTM và đồ thị không--thời gian gồm STGCN) cùng hai thuật toán tổng hợp kinh điển (FedAvg, FedProx). Các yếu tố ngoại sinh như điều kiện thời tiết, tai nạn đột xuất, cũng như các kỹ thuật mở rộng về nén truyền thông (Communication Compression), bảo mật vi sai riêng tư (Differential Privacy) hoặc cá nhân hóa mô hình (Personalized FL) được đặt ngoài phạm vi của Đồ án Chuyên ngành và sẽ là định hướng cho giai đoạn Đồ án Tốt nghiệp.
+
+\subsection{Ý nghĩa và đóng góp chính}
 \subsubsection{Ý nghĩa thực tiễn}
-Kết quả của đồ án cung cấp một công cụ kiểm thử (testbed) sẵn sàng sử dụng cho các kỹ sư và nhà phát triển Hệ thống Giao thông Thông minh (ITS). Thay vì phải tự thiết lập và làm sạch hàng GB dữ liệu thô từ đầu, họ có thể sử dụng trực tiếp bộ Benchmark này (đã chia sẵn các kịch bản dị biệt) để kiểm chứng độ bền vững của các mô hình dự báo phân tán trước khi triển khai thực tế lên phần cứng Edge/RSU (Roadside Unit).
+Kết quả của đề tài cung cấp một môi trường kiểm thử (\textit{testbed}) hoàn chỉnh, sẵn sàng tái lập cho các kỹ sư và nhà phát triển hệ thống ITS. Thông qua hệ thống cấu hình tập trung, bộ kịch bản chia dữ liệu cố định và pipeline xuất báo cáo tự động, người dùng có thể trực tiếp đo lường mức độ suy giảm hiệu năng và tính công bằng của các mô hình dự báo mới trước khi triển khai thực tế lên hạ tầng tính toán biên (Edge/RSU).
+
 \subsubsection{Ý nghĩa khoa học}
-Đề tài đóng góp trực tiếp vào chuỗi nghiên cứu kiến trúc Node-Agent-Edge của phòng thí nghiệm. Bằng việc định lượng rõ ràng mối tương quan giữa mức độ dị biệt dữ liệu (Heterogeneity Level) và sự phân kỳ trọng số trong quá trình huấn luyện, đồ án tạo ra một thước đo (Baseline) minh bạch, đáng tin cậy dựa trên tập dữ liệu chuẩn. Điều này là tiền đề bắt buộc để các nhóm nghiên cứu sau có cơ sở thiết kế các thuật toán Adaptive/Personalized Federated Learning tiến tiến hơn.
+Đề tài mang lại ba đóng góp học thuật rõ nét trong chuỗi nghiên cứu hệ thống giao thông phân tán:
+\begin{enumerate}
+    \item Định lượng rõ sự đánh đổi của việc bảo vệ quyền riêng tư (\textit{Aggregation Penalty}) giữa học tập trung, học cục bộ độc lập và học liên bang trên dữ liệu giao thông thực tế.
+    \item Phân tích thực nghiệm và lý giải cơ chế \textit{Graph Spectral/Topology Shift} xảy ra trên mạng nơ-ron đồ thị (STGCN) khi ranh giới không gian bị chia cắt thành các đồ thị con độc lập.
+    \item Chứng minh vai trò của số hạng ràng buộc khoảng cách trong thuật toán FedProx đối với việc giảm trôi dạt mô hình cục bộ (\textit{Client Drift}), hạ thấp sai số tại nhóm $10\%$ cảm biến khó dự báo nhất (\textit{Worst-Decile MAE}) và thu hẹp khoảng cách công bằng toàn mạng.
+\end{enumerate}
+
 \subsection{Cấu trúc báo cáo}
-Báo cáo được bố cục thành các phần sau:
+Phần còn lại của báo cáo được tổ chức thành bảy chương tiếp theo như sau:
 \begin{itemize}
-    \item \textbf{Chương 1:} Giới thiệu tổng quan về bối cảnh, động cơ, mục tiêu và phạm vi của đề tài.
-    \item \textbf{Chương 2:} Trình bày nền tảng lý thuyết về dự báo giao thông không gian - thời gian, mạng nơ-ron đồ thị (GCN) và cơ chế hoạt động của Federated Learning trên dữ liệu Non-IID.
-    \item \textbf{Chương 3:} Khảo sát các công trình liên quan và các bộ Benchmark đang có hiện nay, chỉ ra những điểm hạn chế.
-    \item \textbf{Chương 4 \& 5:} Mô tả thiết kế hệ thống Benchmark, quy trình tiền xử lý, thuật toán phân chia Node và phương pháp đánh giá.
-    \item \textbf{Chương 6 \& 7:} Trình bày kết quả hiện thực mã nguồn, cấu hình chạy thực nghiệm và các phân tích, đánh giá chuyên sâu về tác động của Non-IID lên độ chính xác dự báo.
-    \item \textbf{Chương 8:} Tổng kết những kết quả đạt được, đưa ra các mặt còn hạn chế và định hướng phát triển ở Giai đoạn 2 của Đồ án Tốt nghiệp. 
-\end{itemize}               
+    \item \textbf{Chương 2 -- Kiến thức và công nghệ nền tảng:} Trình bày cơ sở toán học của bài toán dự báo trên đồ thị, kiến trúc GRU, LSTM, STGCN, thuật toán FedAvg, FedProx, phương pháp phân tích Non-IID và hệ chỉ số đánh giá.
+    \item \textbf{Chương 3 -- Công trình liên quan:} Khảo sát các nghiên cứu về dự báo giao thông tập trung, học liên bang dưới dữ liệu Non-IID và đồ thị, các bộ benchmark hiện có và tổng hợp khoảng trống nghiên cứu.
+    \item \textbf{Chương 4 -- Hệ thống đề xuất:} Trình bày kiến trúc tổng thể của hệ thống Benchmark, đặc tả yêu cầu chức năng, phi chức năng và yêu cầu xử lý dữ liệu.
+    \item \textbf{Chương 5 -- Phân tích và thiết kế:} Mô tả thiết kế chi tiết các mô-đun tiền xử lý, phân hoạch Non-IID, giao diện mô hình độc lập số nút và cơ chế tổng hợp liên bang.
+    \item \textbf{Chương 6 -- Hiện thực và kiểm thử:} Trình bày tổ chức mã nguồn, cấu hình thực nghiệm $21$ luồng huấn luyện và kết quả kiểm thử đơn vị từng thành phần.
+    \item \textbf{Chương 7 -- Đánh giá hệ thống:} Phân tích chuyên sâu kết quả thực nghiệm đa chân trời, đường cong hội tụ, tính công bằng theo nút và các phát hiện khoa học rút ra.
+    \item \textbf{Chương 8 -- Tổng kết:} Tổng hợp các kết quả đạt được, nhìn nhận những mặt còn hạn chế và đề xuất hướng phát triển cho giai đoạn tiếp theo.
+\end{itemize}

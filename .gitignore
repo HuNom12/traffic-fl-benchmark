@@ -4,6 +4,9 @@ __pycache__/
 *$py.class
 *.so
 
+# Agent skills
+.agents/
+
 # Environments
 .venv/
 env/
