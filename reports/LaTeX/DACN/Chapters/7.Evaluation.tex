@@ -1,1 +1,219 @@
 \section{Đánh giá hệ thống}
+
+\subsection{Thiết lập thực nghiệm và bộ chỉ số đánh giá}
+Toàn bộ thực nghiệm được tiến hành trên tập dữ liệu giao thông \textbf{METR-LA} gồm 207 cảm biến, với đơn vị vận tốc là dặm/giờ (mph). Hệ thống thực hiện 21 luồng huấn luyện bao gồm 3 kiến trúc mô hình (\textbf{STGCN}, \textbf{GRU}, \textbf{LSTM}), 3 chế độ huấn luyện (\textit{Centralized}, \textit{Local}, \textit{Federated} với \textbf{FedAvg} và \textbf{FedProx}) và 2 kịch bản dữ liệu không đồng nhất (\textit{spatial\_skew} và \textit{temporal\_shift}).
+
+Để đánh giá toàn diện cả độ chính xác dự báo lẫn tính công bằng giữa các nút cảm biến, nghiên cứu sử dụng các độ đo sau:
+\begin{itemize}
+    \item \textbf{MAE (Mean Absolute Error, mph)}, \textbf{RMSE (Root Mean Squared Error, mph)} và \textbf{MAPE (\%)}: Đo lường sai số dự báo trung bình trên toàn mạng tại các chân trời 15 phút (bước 3), 30 phút (bước 6), 60 phút (bước 12) và trung bình toàn bộ 12 bước (\textit{Overall}).
+    \item \textbf{Worst-Node MAE}: Sai số MAE tại nút cảm biến có chất lượng dự báo kém nhất.
+    \item \textbf{Worst-Decile MAE}: Sai số trung bình tại 10\% nút có lỗi dự báo lớn nhất toàn mạng (21 nút).
+    \item \textbf{Fairness Gap}: Tỷ số giữa \textit{Worst-Decile MAE} và \textit{Best-Decile MAE}; giá trị càng nhỏ thể hiện mô hình càng công bằng giữa các vùng cảm biến.
+\end{itemize}
+
+\subsection{Kết quả tổng hợp 21 luồng huấn luyện}
+Bảng~\ref{tab:benchmark_summary} trình bày kết quả tổng hợp (\textit{Overall}) của tất cả 21 luồng huấn luyện trên toàn mạng METR-LA.
+
+\begin{table}[H]
+\centering
+\caption{Bảng tổng hợp 21 luồng huấn luyện toàn mạng trên tập METR-LA.}
+\label{tab:benchmark_summary}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llllcccccc}
+\toprule
+\textbf{Model} & \textbf{Mode} & \textbf{Algorithm} & \textbf{Scenario} & \textbf{MAE} & \textbf{RMSE} & \textbf{MAPE (\%)} & \textbf{Worst-Node} & \textbf{Worst-Decile} & \textbf{Fairness Gap} \\
+\midrule
+GRU   & centralized & Adam    & Global         & 4.8121 & 9.4742  & 13.03 & 8.8579  & 7.5765  & 2.6648 \\
+GRU   & federated   & FedAvg  & spatial\_skew  & 5.6283 & 9.5262  & 13.67 & 9.7643  & 7.8892  & 2.0754 \\
+GRU   & federated   & FedProx & spatial\_skew  & 5.5562 & 9.9401  & 13.62 & 9.4000  & 7.8967  & 2.0972 \\
+GRU   & federated   & FedAvg  & temporal\_shift& 4.9189 & 9.3617  & 12.98 & 8.9769  & 7.5015  & 2.3222 \\
+GRU   & federated   & FedProx & temporal\_shift& 4.9071 & 9.6880  & 12.82 & 8.7477  & 7.5075  & 2.4839 \\
+GRU   & local       & Adam    & spatial\_skew  & 6.3934 & 10.5861 & 14.88 & 9.9027  & 8.4821  & 1.8283 \\
+GRU   & local       & Adam    & temporal\_shift& 4.8206 & 9.7296  & 12.72 & 8.5680  & 7.4877  & 2.6401 \\
+\midrule
+LSTM  & centralized & Adam    & Global         & 4.8074 & 9.8641  & 12.41 & 8.4254  & 7.3885  & 2.5914 \\
+LSTM  & federated   & FedAvg  & spatial\_skew  & 6.5191 & 10.1134 & 14.76 & 10.0655 & 8.5338  & 1.8240 \\
+LSTM  & federated   & FedProx & spatial\_skew  & 5.4115 & 9.9811  & 13.48 & 9.3319  & 7.7998  & 2.1619 \\
+LSTM  & federated   & FedAvg  & temporal\_shift& 4.8121 & 9.2381  & 12.74 & 8.9099  & 7.4191  & 2.4045 \\
+LSTM  & federated   & FedProx & temporal\_shift& 4.8945 & 9.6628  & 12.98 & 8.9060  & 7.5934  & 2.5538 \\
+LSTM  & local       & Adam    & spatial\_skew  & 6.5683 & 10.9386 & 15.11 & 10.0774 & 8.6709  & 1.7744 \\
+LSTM  & local       & Adam    & temporal\_shift& 4.8417 & 9.8073  & 12.80 & 8.6498  & 7.5331  & 2.6484 \\
+\midrule
+STGCN & centralized & Adam    & Global         & \textbf{4.4322} & \textbf{8.8509}  & \textbf{11.68} & 8.1212  & 6.8673  & 2.6137 \\
+STGCN & federated   & FedAvg  & spatial\_skew  & 6.0452 & 9.7577  & 14.13 & 10.1286 & 8.5170  & 2.0634 \\
+STGCN & federated   & FedProx & spatial\_skew  & 5.8625 & 9.8777  & 14.91 & 11.6415 & 8.8616  & 2.2006 \\
+STGCN & federated   & FedAvg  & temporal\_shift& 4.4533 & 8.8468  & 11.63 & \textbf{7.9538}  & \textbf{6.8007}  & 2.5038 \\
+STGCN & federated   & FedProx & temporal\_shift& 4.6150 & 9.2628  & 11.89 & 7.9892  & 6.9737  & 2.4708 \\
+STGCN & local       & Adam    & spatial\_skew  & 7.5609 & 11.5749 & 18.00 & 13.8181 & 10.5306 & 1.9621 \\
+STGCN & local       & Adam    & temporal\_shift& 4.6604 & 9.4578  & 12.23 & 8.2674  & 7.1469  & 2.5637 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Từ Bảng~\ref{tab:benchmark_summary}, có thể rút ra ba phân tích chuyên sâu sau:
+
+\subsubsection{So sánh kiến trúc mô hình:}
+Trong chế độ \textit{Centralized}, \textbf{STGCN} đạt MAE = 4.4322 mph, giảm 7.9\% so với GRU (4.8121 mph) và 7.8\% so với LSTM (4.8074 mph). Tương tự ở kịch bản \textit{temporal\_shift} (FedAvg), STGCN đạt 4.4533 mph, thấp hơn 9.5\% so với GRU (4.9189 mph) và 7.5\% so với LSTM (4.8121 mph) nhờ khai thác được cấu trúc đồ thị 207 nút. Tuy nhiên, ở kịch bản \textit{spatial\_skew}, STGCN + FedProx (5.8625 mph) lại có sai số cao hơn 8.3\% so với LSTM + FedProx (5.4115 mph) và 5.5\% so với GRU + FedProx (5.5562 mph). Nguyên nhân là do STGCN phụ thuộc chặt chẽ vào phép tích chập đồ thị lân cận; khi đồ thị bị cắt rời thành 5 cụm không gian, các nút biên mất thông tin từ hàng xóm liên vùng, khiến lớp không gian bị nhiễu, trong khi GRU/LSTM chỉ xử lý chuỗi thời gian độc lập tại từng nút nên ít nhạy cảm hơn với việc đứt gãy cạnh.
+
+\subsubsection{So sánh kịch bản Non-IID:}
+Kịch bản \textit{spatial\_skew} gây suy giảm hiệu năng nghiêm trọng hơn nhiều so với \textit{temporal\_shift}. Khi chia 207 cảm biến thành 5 cụm không gian rời rạc, hiện tượng dịch chuyển cấu trúc đồ thị (\textit{Graph Topology Shift}) xảy ra do các cạnh nối liên vùng bị loại bỏ cục bộ. Điều này khiến STGCN \textit{Local} trên \textit{spatial\_skew} có MAE vọt lên 7.5609 mph (tăng 70.6\% so với \textit{Centralized}). Ngược lại, \textit{temporal\_shift} chỉ phân bổ lại tỷ lệ mẫu theo khung giờ cao điểm/thấp điểm nhưng vẫn bảo toàn nguyên vẹn ma trận kề 207 nút tại mọi client, giúp STGCN FedAvg đạt MAE = 4.4533 mph (chỉ chênh 0.5\% so với \textit{Centralized}).
+
+\subsubsection{So sánh thuật toán Học liên kết (FedAvg vs. FedProx):}
+Trong kịch bản \textit{spatial\_skew}, số hạng điều chuẩn $\frac{\mu}{2}\|w - w^{(t)}\|^2$ ($\mu = 0.01$) của FedProx giúp kìm hãm hiện tượng trôi dạt trọng số (\textit{Client Drift}), giảm MAE trên cả ba kiến trúc so với FedAvg: STGCN giảm 3.0\% (từ 6.0452 xuống 5.8625 mph), GRU giảm 1.3\% (từ 5.6283 xuống 5.5562 mph) và LSTM giảm mạnh nhất tới 17.0\% (từ 6.5191 xuống 5.4115 mph). Tuy nhiên, ở kịch bản \textit{temporal\_shift}, FedAvg lại nhỉnh hơn FedProx trên STGCN (4.4533 so với 4.6150 mph, tức FedProx cao hơn 3.6\%) do phân phối không gian đồng nhất khiến việc ràng buộc trọng số cục bộ trở nên quá bảo thủ và làm chậm quá trình hội tụ.
+
+\subsection{Đánh giá đa chân trời đối với mô hình STGCN}
+Bảng~\ref{tab:stgcn_horizons} chi tiết hoá hiệu năng của mô hình STGCN theo từng chân trời dự báo (15 phút, 30 phút, 60 phút và Overall).
+
+\begin{table}[H]
+\centering
+\caption{So sánh hiệu năng đa chân trời của mô hình STGCN.}
+\label{tab:stgcn_horizons}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lllcccccc}
+\toprule
+\textbf{Mode / Alg.} & \textbf{Scenario} & \textbf{Horizon} & \textbf{MAE (mph)} & \textbf{RMSE (mph)} & \textbf{MAPE (\%)} & \textbf{Worst-Node} & \textbf{Worst-Decile} & \textbf{Fairness Gap} \\
+\midrule
+centralized (Adam) & none & 15 min  & 3.5524 & 7.2869  & 9.05  & 6.4791  & 5.4147  & 2.5270 \\
+centralized (Adam) & none & 30 min  & 4.4202 & 8.9410  & 11.72 & 8.2239  & 6.9087  & 2.6927 \\
+centralized (Adam) & none & 60 min  & 5.6867 & 10.6159 & 15.37 & 10.6413 & 9.0491  & 2.7585 \\
+\midrule
+federated (FedAvg) & spatial\_skew & 15 min  & 5.0657 & 8.0106  & 11.40 & 8.4831  & 6.9105  & 1.9879 \\
+federated (FedAvg) & spatial\_skew & 30 min  & 5.8696 & 9.7329  & 13.89 & 10.2205 & 8.4382  & 2.1649 \\
+federated (FedAvg) & spatial\_skew & 60 min  & 7.9102 & 11.8956 & 18.70 & 13.1453 & 11.2693 & 2.0694 \\
+\midrule
+federated (FedProx) & spatial\_skew & 15 min  & 4.7661 & 8.0162  & 11.61 & 9.6019  & 6.9895  & 2.0964 \\
+federated (FedProx) & spatial\_skew & 30 min  & 6.0522 & 9.9737  & 15.25 & 11.6623 & 9.0397  & 2.1512 \\
+federated (FedProx) & spatial\_skew & 60 min  & 7.4325 & 11.9963 & 19.58 & 14.6006 & 11.5816 & 2.3289 \\
+\midrule
+local (Adam) & spatial\_skew & 15 min  & 6.2745 & 9.6781  & 14.88 & 13.3238 & 9.6726  & 2.8216 \\
+local (Adam) & spatial\_skew & 30 min  & 7.4955 & 11.5246 & 17.90 & 15.0171 & 11.4119 & 2.8225 \\
+local (Adam) & spatial\_skew & 60 min  & 9.4303 & 13.7802 & 22.51 & 17.9373 & 14.2595 & 2.8748 \\
+\midrule
+federated (FedAvg) & temporal\_shift & 15 min  & 3.5626 & 7.2763  & 8.98  & 6.3389  & 5.4082  & 2.4273 \\
+federated (FedAvg) & temporal\_shift & 30 min  & 4.5134 & 8.9634  & 11.79 & 8.0555  & 6.8995  & 2.5076 \\
+federated (FedAvg) & temporal\_shift & 60 min  & 5.7137 & 10.5791 & 15.30 & 10.4081 & 8.9099  & 2.6248 \\
+\midrule
+federated (FedProx) & temporal\_shift & 15 min  & 3.6327 & 7.5199  & 8.98  & 6.3758  & 5.4518  & 2.4175 \\
+federated (FedProx) & temporal\_shift & 30 min  & 4.6446 & 9.3194  & 11.90 & 8.0159  & 7.0037  & 2.4570 \\
+federated (FedProx) & temporal\_shift & 60 min  & 6.0416 & 11.2234 & 16.05 & 11.3751 & 9.3018  & 2.5980 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Khi chân trời dự báo tăng từ 15 phút lên 60 phút, sai số tăng dần theo quy luật tự nhiên của bài toán chuỗi thời gian. Đáng chú ý, ở kịch bản \textit{temporal\_shift}, STGCN FedAvg đạt MAE = 3.5626 mph (15 phút) và 5.7137 mph (60 phút), gần như tương đương với mô hình tập trung (3.5524 mph và 5.6867 mph).
+
+\subsection{Phân tích hiệu năng theo từng Client (Client-Level Analysis)}
+Để đánh giá tác động của Học liên kết lên từng cụm cảm biến có quy mô khác nhau trong kịch bản \textit{spatial\_skew}, Bảng~\ref{tab:client_level} và Hình~\ref{fig:client_bar} tổng hợp sai số MAE của mô hình STGCN trên từng cụm trong 5 clients.
+
+\begin{table}[H]
+\centering
+\caption{Sai số MAE (mph) của mô hình STGCN trên từng cụm client trong kịch bản \textit{spatial\_skew}.}
+\label{tab:client_level}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Client (Số trạm)} & \textbf{Local (Adam)} & \textbf{FedAvg} & \textbf{FedProx} & \textbf{Mức giảm tốt nhất} \\
+\midrule
+Client 0 (10 trạm)  & 5.5478 & 4.2828 & \textbf{4.2327} & -23.7\% \\
+Client 1 (123 trạm) & 7.2797 & 5.8432 & \textbf{5.3976} & -25.9\% \\
+Client 2 (56 trạm)  & 8.2545 & \textbf{6.6856} & 6.8491 & -19.0\% \\
+Client 3 (16 trạm)  & 8.0606 & \textbf{6.2215} & 6.6202 & -22.8\% \\
+Client 4 (2 trạm)   & 13.1759 & \textbf{9.6036} & 11.0812 & -27.1\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[scale=0.85]
+        % Axes
+        \draw[->, thick] (0,0) -- (11.5,0) node[right, font=\footnotesize] {Client};
+        \draw[->, thick] (0,0) -- (0,7.2) node[above, font=\footnotesize] {MAE (mph)};
+        \foreach \y in {0,2,4,6,8,10,12,14} {
+            \draw[gray!30] (0, \y/2) -- (11.2, \y/2);
+            \node[left, font=\scriptsize] at (0, \y/2) {\y};
+        }
+        % Bars: x offsets 0.6, 2.8, 5.0, 7.2, 9.4 (width 0.45 each)
+        % Client 0: 5.55, 4.28, 4.23
+        \fill[red!60] (0.5,0) rectangle (0.95, 5.5478/2);
+        \fill[blue!60] (1.0,0) rectangle (1.45, 4.2828/2);
+        \fill[teal!60] (1.5,0) rectangle (1.95, 4.2327/2);
+        \node[below, font=\scriptsize] at (1.22,0) {C0 (10)};
+
+        % Client 1: 7.28, 5.84, 5.40
+        \fill[red!60] (2.7,0) rectangle (3.15, 7.2797/2);
+        \fill[blue!60] (3.2,0) rectangle (3.65, 5.8432/2);
+        \fill[teal!60] (3.7,0) rectangle (4.15, 5.3976/2);
+        \node[below, font=\scriptsize] at (3.42,0) {C1 (123)};
+
+        % Client 2: 8.25, 6.69, 6.85
+        \fill[red!60] (4.9,0) rectangle (5.35, 8.2545/2);
+        \fill[blue!60] (5.4,0) rectangle (5.85, 6.6856/2);
+        \fill[teal!60] (5.9,0) rectangle (6.35, 6.8491/2);
+        \node[below, font=\scriptsize] at (5.62,0) {C2 (56)};
+
+        % Client 3: 8.06, 6.22, 6.62
+        \fill[red!60] (7.1,0) rectangle (7.55, 8.0606/2);
+        \fill[blue!60] (7.6,0) rectangle (8.05, 6.2215/2);
+        \fill[teal!60] (8.1,0) rectangle (8.55, 6.6202/2);
+        \node[below, font=\scriptsize] at (7.82,0) {C3 (16)};
+
+        % Client 4: 13.18, 9.60, 11.08
+        \fill[red!60] (9.3,0) rectangle (9.75, 13.1759/2);
+        \fill[blue!60] (9.8,0) rectangle (10.25, 9.6036/2);
+        \fill[teal!60] (10.3,0) rectangle (10.75, 11.0812/2);
+        \node[below, font=\scriptsize] at (10.02,0) {C4 (2)};
+
+        % Legend
+        \fill[red!60] (1.5, 6.6) rectangle (1.9, 6.9); \node[right, font=\scriptsize] at (1.95, 6.75) {Local};
+        \fill[blue!60] (4.0, 6.6) rectangle (4.4, 6.9); \node[right, font=\scriptsize] at (4.45, 6.75) {FedAvg};
+        \fill[teal!60] (6.5, 6.6) rectangle (6.9, 6.9); \node[right, font=\scriptsize] at (6.95, 6.75) {FedProx};
+    \end{tikzpicture}
+    \caption{So sánh MAE giữa Local, FedAvg và FedProx trên 5 cụm client (\textit{spatial\_skew}).}
+    \label{fig:client_bar}
+\end{figure}
+
+Kết quả chứng minh rõ hai xu hướng: (1) Các cụm nhỏ ít dữ liệu hưởng lợi lớn nhất từ Học liên kết, điển hình là Client 4 (2 trạm) giảm MAE từ 13.1759 xuống 9.6036 mph (-27.1\%) và Client 0 (10 trạm) giảm từ 5.5478 xuống 4.2327 mph (-23.7\%) nhờ tiếp nhận tri thức biểu diễn từ toàn mạng; (2) Cụm lớn nhất là Client 1 (123 trạm, chiếm 59.4\% tổng số nút) đóng vai trò dẫn dắt trọng số toàn cục trong quá trình tổng hợp, đồng thời cũng tự cải thiện đáng kể từ 7.2797 xuống 5.3976 mph (-25.9\%) khi kết hợp với FedProx.
+
+\subsection{Phân tích tính công bằng và diễn biến dự báo 24 giờ}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\textwidth]{Images/convergence_comparison.png}
+    \caption{Đường cong hội tụ so sánh giữa các chế độ và thuật toán huấn luyện.}
+    \label{fig:convergence}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\textwidth]{Images/model_comparison.png}
+    \caption{So sánh tương quan hiệu năng giữa các mô hình STGCN, GRU và LSTM.}
+    \label{fig:model_comp}
+\end{figure}
+
+Hình~\ref{fig:convergence} và Hình~\ref{fig:model_comp} cho thấy tốc độ hội tụ ổn định của các mô hình liên kết và sự vượt trội nhất quán của STGCN so với các mô hình thuần thời gian (GRU, LSTM) trên hầu hết các cấu hình ngoại trừ kịch bản spatial\_skew khi LSTM/GRU vượt trội hơn do không bị ảnh hưởng bởi đứt gãy đồ thị.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\textwidth]{Images/fairness_error_distribution.png}
+    \caption{Phân phối sai số và tính công bằng giữa các nút cảm biến (Boxplot).}
+    \label{fig:fairness}
+\end{figure}
+
+\subsubsection{Lưu ý về chỉ số Fairness Gap:}
+Quan sát Bảng~\ref{tab:benchmark_summary} và Hình~\ref{fig:fairness}, một điểm dễ gây hiểu nhầm là mô hình \textbf{LSTM Local} ở kịch bản \textit{spatial\_skew} có \textit{Fairness Gap} thấp nhất toàn bảng (1.7744). Tuy nhiên, điều này không có nghĩa là mô hình hoạt động công bằng theo hướng tích cực, mà thực chất là hệ quả của việc \textit{cả nhóm nút tốt nhất lẫn nhóm nút tệ nhất đều dự báo kém đồng đều} (MAE tổng thể lên tới 6.5683 mph, Worst-Decile MAE = 8.6709 mph). Do đó, \textit{Fairness Gap} chỉ có ý nghĩa khi được đặt cạnh độ chính xác tổng thể (MAE/RMSE).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\textwidth]{Images/prediction_vs_ground_truth.png}
+    \caption{So sánh chuỗi thời gian dự báo 24 giờ và giá trị thực tế tại các trạm tiêu biểu.}
+    \label{fig:pred_gt}
+\end{figure}
+
+\subsubsection{Phân tích diễn biến 24 giờ tại các trạm tiêu biểu (Hình~\ref{fig:pred_gt}):}
+\begin{itemize}
+    \item \textbf{Sensor \#66 (nút ùn tắc biến động mạnh):} Vận tốc dao động lớn và xuất hiện các nhịp sụt giảm đột ngột vào giờ cao điểm. Đường dự báo bám sát xu hướng chung nhưng có hiện tượng \textit{trễ pha nhẹ} (phase lag) tại các điểm gãy đột ngột do mô hình hồi quy đa bước có xu hướng làm mượt chuỗi đầu vào 12 bước lịch sử.
+    \item \textbf{Sensor \#57 (lưu lượng trung bình):} Biên độ dao động vừa phải, mô hình dự báo tái hiện chính xác cả chu kỳ giảm tốc giờ cao điểm lẫn giai đoạn phục hồi.
+    \item \textbf{Sensor \#16 (nút cao tốc ổn định):} Vận tốc duy trì ổn định quanh ngưỡng cao, sai số dự báo rất nhỏ và đường dự báo gần như trùng khớp với giá trị thực tế.
+\end{itemize}

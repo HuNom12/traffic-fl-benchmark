@@ -1,3 +1,48 @@
 \section{Tổng kết}
+
 \subsection{Kết quả đạt được}
+Đề tài đã hoàn thành mục tiêu xây dựng khung thử nghiệm \textit{Traffic FL Benchmark} và tiến hành đánh giá toàn diện các mô hình dự báo lưu lượng giao thông trong môi trường Học liên kết. Các đóng góp chính được tổng hợp theo ba nhóm sau:
+
+\begin{enumerate}
+    \item \textbf{Hệ thống Benchmark có khả năng tái lập cao:} Thiết kế và cài đặt hoàn chỉnh kiến trúc phân tầng dữ liệu Medallion (Bronze -- Silver -- Gold), chuẩn hoá cấu hình qua \texttt{configs/config.yaml}, cố định hạt giống ngẫu nhiên (\texttt{seed=42}) và tự động hoá quy trình xuất báo cáo qua \texttt{generate\_reports.py}.
+    \item \textbf{Bộ thực nghiệm 21 cấu hình trên tập METR-LA:} Thực thi đầy đủ 21 luồng huấn luyện trên đồ thị 207 cảm biến, đối chiếu 3 kiến trúc (\texttt{STGCN}, \texttt{GRU}, \texttt{LSTM}), 3 chế độ (\textit{Centralized}, \textit{Local}, \textit{Federated}) và 2 kịch bản Non-IID (\textit{spatial\_skew}, \textit{temporal\_shift}) với đánh giá đa chân trời (15, 30, 60 phút).
+    \item \textbf{Các phát hiện khoa học về Topology Shift và Fairness:}
+    \begin{itemize}
+        \item Chứng minh hiện tượng đứt gãy cạnh liên vùng (\textit{Graph Topology Shift}) trong \textit{spatial\_skew} là nguyên nhân chính khiến STGCN suy giảm mạnh hơn các mô hình thuần thời gian (LSTM/GRU), trong khi \textit{temporal\_shift} bảo toàn đồ thị nên STGCN FedAvg tiệm cận sát mô hình tập trung.
+        \item Khẳng định vai trò kìm hãm \textit{Client Drift} của FedProx trong kịch bản \textit{spatial\_skew} và chỉ ra cạm bẫy khi diễn giải \textit{Fairness Gap} tách rời khỏi sai số tổng thể.
+    \end{itemize}
+\end{enumerate}
+
+Từ kết quả thực nghiệm, Bảng~\ref{tab:recommendation} đề xuất cấu hình tối ưu tuỳ theo đặc thù phân mảnh dữ liệu thực tế:
+
+\begin{table}[H]
+    \centering
+    \caption{Khuyến nghị lựa chọn mô hình và thuật toán theo kịch bản dữ liệu.}
+    \label{tab:recommendation}
+    \begin{tabularx}{\textwidth}{l l >{\raggedright\arraybackslash}X}
+        \toprule
+        \textbf{Đặc thù phân mảnh dữ liệu} & \textbf{Cấu hình khuyến nghị} & \textbf{Lý do chính} \\
+        \midrule
+        Dữ liệu tập trung đầy đủ & \texttt{STGCN + Adam} & Khai thác trọn vẹn đồ thị không gian -- thời gian (MAE 4.43 mph). \\
+        Lệch thời gian (\textit{temporal\_shift}) & \texttt{STGCN + FedAvg} & Bảo toàn cấu trúc đồ thị, tiệm cận Centralized (MAE 4.45 mph). \\
+        Lệch không gian (\textit{spatial\_skew}) & \texttt{LSTM/GRU + FedProx} & Ít nhạy cảm với đứt gãy cạnh, FedProx giảm Client Drift. \\
+        Cụm cảm biến nhỏ (2--10 trạm) & \texttt{Federated (FedAvg/FedProx)} & Giảm 23\%--27\% sai số so với huấn luyện Local đơn lẻ. \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\subsection{Hạn chế của đề tài}
+Bên cạnh các kết quả đạt được, nghiên cứu vẫn còn ba giới hạn cần được khắc phục:
+\begin{itemize}
+    \item \textbf{Chưa xét kịch bản Spatio-Temporal Non-IID kết hợp:} Hai kịch bản \textit{spatial\_skew} và \textit{temporal\_shift} hiện được đánh giá độc lập, chưa mô phỏng đồng thời tình huống một vùng vừa bị cô lập không gian vừa lệch phân phối giờ cao điểm.
+    \item \textbf{Giả định tỷ lệ tham gia 100\% mỗi vòng:} Trong cài đặt hiện tại, cả 5 clients đều tham gia đầy đủ ở mọi vòng giao tiếp (\texttt{rounds=50}), chưa xét đến trường hợp mất kết nối hoặc tham gia không đồng bộ (partial client participation) trong hạ tầng giao thông thực tế.
+    \item \textbf{Phạm vi tập dữ liệu:} Các thử nghiệm chuyên sâu mới chỉ thực hiện trên mạng đường cao tốc METR-LA (207 cảm biến), chưa kiểm chứng trên các mạng lưới giao thông đô thị phức tạp hơn.
+\end{itemize}
+
 \subsection{Hướng phát triển}
+Để khắc phục các hạn chế trên và mở rộng tính ứng dụng, đề tài định hướng phát triển theo ba hướng trọng tâm:
+\begin{itemize}
+    \item \textbf{Nâng cấp lên Personalized Federated Learning (PFL):} Tách kiến trúc mô hình thành hai phần: lớp trích xuất đặc trưng thời gian dùng chung toàn cục (chia sẻ qua FedAvg/FedProx) và lớp tích chập đồ thị cá nhân hoá tại từng cụm vùng nhằm giải quyết triệt để bài toán \textit{Graph Topology Shift}.
+    \item \textbf{Học cấu trúc đồ thị thích nghi (Adaptive Graph Learning):} Cho phép mô hình tự học ma trận kề ẩn từ dữ liệu chuỗi thời gian thay vì phụ thuộc hoàn toàn vào ma trận kề tĩnh ban đầu, giúp phục hồi các mối liên kết bị đứt gãy giữa các client.
+    \item \textbf{Mở rộng tập dữ liệu và kịch bản thực tế:} Hoàn thiện cấu hình \texttt{configs/dataset/pems04.yaml} để thử nghiệm trên tập PEMS04 và các tập dữ liệu đô thị như CityFlow, đồng thời tích hợp cơ chế chọn lọc client ngẫu nhiên và nén trọng số để tối ưu chi phí truyền thông.
+\end{itemize}

@@ -1,13 +1,377 @@
 \section{Phân tích và thiết kế}
+
 \subsection{Phân tích}
+
 \subsubsection{Mô hình hoá quy trình nghiệp vụ}
+Hệ thống \textit{Traffic FL Benchmark} được thiết kế nhằm đánh giá toàn diện các mô hình dự báo lưu lượng giao thông (chuỗi thời gian và đồ thị không--thời gian) trong môi trường Học liên kết (Federated Learning -- FL) dưới các kịch bản dữ liệu không đồng nhất (Non-IID). Quy trình nghiệp vụ tổng thể của hệ thống gồm bốn giai đoạn nối tiếp nhau:
+
+\begin{enumerate}
+    \item \textbf{Thu thập và chuẩn hoá dữ liệu (Data Ingestion \& Transformation):} Dữ liệu thô từ tập METR-LA (207 cảm biến giao thông) và ma trận kề đồ thị được tải về tầng Bronze (\texttt{data/raw/}), sau đó được tiền xử lý qua tầng Silver (\texttt{data/processed/}) bằng phương pháp chuẩn hoá Z-score và cắt cửa sổ trượt (sliding window) thành các tensor 4 chiều có kích thước $(N, T, V, C)$.
+    \item \textbf{Phân hoạch dữ liệu Non-IID (Partitioning):} Từ dữ liệu đã chuẩn hoá, hệ thống tạo các tệp chỉ số phân hoạch JSON tại tầng Gold (\texttt{splits/}) theo hai kịch bản đặc trưng: \textit{Spatial Skew} (phân cụm không gian theo vùng cảm biến) và \textit{Temporal Shift} (dịch chuyển phân phối theo thời gian).
+    \item \textbf{Huấn luyện đa chế độ (Multi-mode Training):} Module \texttt{FederatedTrainer} điều phối ba chế độ huấn luyện trên cùng một bộ dữ liệu và hạt giống ngẫu nhiên (\texttt{seed}): \textit{Centralized} (tập trung), \textit{Local} (độc lập tại từng client), và \textit{Federated} (liên kết với thuật toán FedAvg hoặc FedProx).
+    \item \textbf{Đánh giá và xuất báo cáo (Evaluation \& Reporting):} Sau khi huấn luyện, hệ thống khử chuẩn hoá (denormalization) kết quả dự báo về đơn vị thực tế (dặm/giờ -- mph), tính toán các chỉ số sai số (MAE, RMSE, MAPE) đa chân trời (15, 30, 60 phút và Overall) cùng các chỉ số công bằng (Worst-Node MAE, Worst-Decile MAE, Fairness Gap), đồng thời xuất bảng tổng hợp CSV/Markdown và biểu đồ trực quan.
+\end{enumerate}
+
 \subsubsection{Mô hình hoá tương tác}
+Để làm rõ sự khác biệt về luồng dữ liệu và cơ chế giao tiếp trọng số giữa ba chế độ huấn luyện trong hệ thống, phần này trình bày các biểu đồ tuần tự (Sequence Diagram) cho \textit{Centralized}, \textit{Local} và \textit{Federated}.
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[b]{0.48\textwidth}
+        \centering
+        \begin{tikzpicture}[
+            >=stealth,
+            actor/.style={rectangle, draw=black!80, fill=green!8, thick, minimum width=2.2cm, minimum height=0.7cm, font=\scriptsize\bfseries},
+            lifeline/.style={dashed, gray, thick},
+            msg/.style={->, >=stealth, thick, draw=green!60!black},
+            box/.style={rectangle, draw=green!70!black, fill=green!10, rounded corners=2pt, font=\scriptsize, align=center}
+        ]
+            \node[actor] (data) at (0,0) {Global Dataset};
+            \node[actor] (trainer) at (3.4,0) {CentralTrainer};
+            \draw[lifeline] (data.south) -- ++(0,-4.4);
+            \draw[lifeline] (trainer.south) -- ++(0,-4.4);
+            \draw[msg] ($(data.south)+(0,-0.7)$) -- node[above, font=\scriptsize] {1. Nạp toàn bộ $(X, Y)$} ($(trainer.south)+(0,-0.7)$);
+            \node[box, minimum width=2.5cm, minimum height=1.1cm] at ($(trainer.south)+(0,-2.0)$) {2. Huấn luyện tập trung\\ ($E = 50$ epochs, Adam)};
+            \node[box, minimum width=2.5cm, minimum height=0.8cm] at ($(trainer.south)+(0,-3.4)$) {3. Lưu mô hình tối ưu\\ (không giao tiếp mạng)};
+        \end{tikzpicture}
+        \caption{Luồng \textit{Centralized} (tập trung).}
+        \label{fig:seq_centralized}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.48\textwidth}
+        \centering
+        \begin{tikzpicture}[
+            >=stealth,
+            actor/.style={rectangle, draw=black!80, fill=purple!8, thick, minimum width=2.2cm, minimum height=0.7cm, font=\scriptsize\bfseries},
+            lifeline/.style={dashed, gray, thick},
+            msg/.style={->, >=stealth, thick, draw=purple!70!black},
+            box/.style={rectangle, draw=purple!70!black, fill=purple!10, rounded corners=2pt, font=\scriptsize, align=center}
+        ]
+            \node[actor] (localdata) at (0,0) {Local Split $k$};
+            \node[actor] (client) at (3.4,0) {ClientNode $k$};
+            \draw[lifeline] (localdata.south) -- ++(0,-4.4);
+            \draw[lifeline] (client.south) -- ++(0,-4.4);
+            \draw[msg] ($(localdata.south)+(0,-0.7)$) -- node[above, font=\scriptsize] {1. Nạp dữ liệu cục bộ $k$} ($(client.south)+(0,-0.7)$);
+            \node[box, minimum width=2.5cm, minimum height=1.1cm] at ($(client.south)+(0,-2.0)$) {2. Huấn luyện độc lập\\ ($E = 50$ epochs, Adam)};
+            \node[box, minimum width=2.5cm, minimum height=0.8cm] at ($(client.south)+(0,-3.4)$) {3. Đánh giá riêng từng nút\\ (không chia sẻ trọng số)};
+        \end{tikzpicture}
+        \caption{Luồng \textit{Local} (cục bộ độc lập).}
+        \label{fig:seq_local}
+    \end{subfigure}
+    \caption{Đối chiếu biểu đồ tuần tự giữa chế độ \textit{Centralized} và \textit{Local}.}
+    \label{fig:seq_central_local}
+\end{figure}
+
+Trong khi \textit{Centralized} tập trung toàn bộ dữ liệu về một nút duy nhất và \textit{Local} cô lập hoàn toàn quá trình huấn luyện tại từng client, chế độ \textit{Federated} (Hình~\ref{fig:fl_sequence}) giữ nguyên dữ liệu tại chỗ nhưng thực hiện trao đổi trọng số định kỳ qua từng vòng giao tiếp $t$.
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[
+        node distance=1.2cm,
+        actor/.style={rectangle, draw=black!80, fill=blue!8, thick, minimum width=2.8cm, minimum height=0.8cm, font=\small\bfseries},
+        lifeline/.style={dashed, gray, thick},
+        msg/.style={->, >=stealth, thick, draw=blue!70!black},
+        ret/.style={->, >=stealth, thick, dashed, draw=teal!70!black},
+        box/.style={rectangle, draw=orange!80!black, fill=orange!10, rounded corners=2pt, font=\footnotesize, align=center}
+    ]
+        % Actors
+        \node[actor] (server) {\texttt{FederatedServer}};
+        \node[actor, right=4.5cm of server] (client) {\texttt{ClientNode} ($k = 1 \dots K$)};
+
+        % Lifelines
+        \draw[lifeline] (server.south) -- ++(0,-6.6);
+        \draw[lifeline] (client.south) -- ++(0,-6.6);
+
+        % Step 1: Broadcast
+        \draw[msg] ($(server.south)+(0,-0.8)$) -- node[above, font=\footnotesize] {1. Phát tán trọng số toàn cục $w^{(t)}$} ($(client.south)+(0,-0.8)$);
+
+        % Step 2: Local Training
+        \node[box, minimum width=3.4cm, minimum height=1.2cm] at ($(client.south)+(0,-2.3)$) {
+            2. Huấn luyện cục bộ ($E$ epochs)\\
+            FedAvg / FedProx ($\frac{\mu}{2}\|w - w^{(t)}\|^2$)
+        };
+
+        % Step 3: Upload
+        \draw[ret] ($(client.south)+(0,-3.8)$) -- node[above, font=\footnotesize] {3. Gửi trọng số $w_k^{(t+1)}$ và kích thước mẫu $n_k$} ($(server.south)+(0,-3.8)$);
+
+        % Step 4: Aggregation
+        \node[box, minimum width=3.8cm, minimum height=1.2cm] at ($(server.south)+(0,-5.3)$) {
+            4. Tổng hợp có trọng số (FedAvg)\\
+            $w^{(t+1)} = \sum_{k=1}^K \frac{n_k}{N} w_k^{(t+1)}$
+        };
+    \end{tikzpicture}
+    \caption{Biểu đồ tuần tự (Sequence Diagram) của một vòng huấn luyện liên kết.}
+    \label{fig:fl_sequence}
+\end{figure}
+
 \subsection{Giải pháp công nghệ}
+
 \subsubsection{Front-end}
+Do hệ thống được xây dựng dưới dạng khung thử nghiệm (benchmarking framework) phục vụ nghiên cứu khoa học, lớp giao tiếp người dùng (Front-end) không sử dụng giao diện web truyền thống mà được thiết kế theo hướng dòng lệnh (CLI) kết hợp cấu hình khai báo và xuất báo cáo trực quan:
+\begin{itemize}
+    \item \textbf{Giao diện dòng lệnh (CLI):} Tệp \texttt{run.py} và \texttt{generate\_reports.py} cho phép kích hoạt toàn bộ luồng dữ liệu, huấn luyện và sinh báo cáo chỉ với các tham số dòng lệnh ngắn gọn.
+    \item \textbf{Quản lý cấu hình YAML:} Sử dụng \texttt{PyYAML} để tách biệt tham số hệ thống (\texttt{configs/config.yaml}), cấu hình tập dữ liệu (\texttt{configs/dataset/metr\_la.yaml}) và kịch bản Non-IID (\texttt{configs/non\_iid/}).
+    \item \textbf{Trực quan hoá và báo cáo:} Sử dụng \texttt{Matplotlib} và \texttt{Seaborn} để tự động vẽ các biểu đồ hội tụ, phân phối sai số công bằng, so sánh mô hình và dự báo chuỗi thời gian; kết quả dạng bảng được xuất ra CSV và Markdown.
+\end{itemize}
+
 \subsubsection{Back-end}
+Lõi xử lý (Back-end) của hệ thống được phát triển bằng ngôn ngữ Python, tận dụng hệ sinh thái học sâu và xử lý dữ liệu khoa học:
+\begin{itemize}
+    \item \textbf{Khung học sâu:} \texttt{PyTorch} được dùng để xây dựng các mô hình mạng nơ-ron (\texttt{GRUForecaster}, \texttt{LSTMForecaster}, \texttt{STGCNForecaster}) và thực thi quá trình lan truyền ngược, tối ưu hoá (Adam) cũng như tính toán thành phần điều chuẩn FedProx.
+    \item \textbf{Xử lý dữ liệu và đồ thị:} \texttt{NumPy}, \texttt{Pandas} và \texttt{SciPy} đảm nhiệm việc biến đổi tensor, chuẩn hoá Z-score, tính toán ma trận kề chuẩn hoá cho đồ thị giao thông và tổng hợp chỉ số đánh giá.
+    \item \textbf{Thu thập dữ liệu:} Tích hợp thư viện \texttt{datasets} (HuggingFace) để tải dữ liệu giao thông thô một cách tự động và nhất quán.
+\end{itemize}
+
 \subsection{Thiết kế}
+
 \subsubsection{Kiến trúc hệ thống}
+Hệ thống được tổ chức theo kiến trúc phân tầng dữ liệu Medallion (Bronze -- Silver -- Gold) kết hợp với cấu trúc module hướng đối tượng trong \texttt{src/}. Hình~\ref{fig:arch_dataflow} minh hoạ tổng thể kiến trúc và luồng dữ liệu của hệ thống từ khâu nạp dữ liệu thô đến khi huấn luyện và đánh giá.
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[
+        scale=1.0, transform shape,
+        >=stealth,
+        stage/.style={rectangle, draw=blue!70!black, fill=blue!7, thick, rounded corners=3pt, minimum width=2.8cm, minimum height=1.2cm, align=center, font=\footnotesize},
+        data/.style={rectangle, draw=teal!70!black, fill=teal!8, thick, rounded corners=3pt, minimum width=2.6cm, minimum height=1.0cm, align=center, font=\footnotesize},
+        core/.style={rectangle, draw=orange!80!black, fill=orange!10, thick, rounded corners=3pt, minimum width=3.2cm, minimum height=1.4cm, align=center, font=\footnotesize},
+        reportout/.style={rectangle, draw=purple!70!black, fill=purple!8, thick, rounded corners=3pt, minimum width=2.6cm, minimum height=1.1cm, align=center, font=\footnotesize},
+        arr/.style={->, thick, draw=black!75}
+    ]
+        % Row 1: Medallion Data Pipeline
+        \node[data] (bronze) at (0, 2.5) {\textbf{Tầng Bronze}\\ \texttt{data/raw/}\\ (METR-LA, adj\_mx)};
+        \node[data] (silver) at (5.0, 2.5) {\textbf{Tầng Silver}\\ \texttt{data/processed/}\\ (Tensor 4D, Z-score)};
+        \node[data] (gold) at (10.4, 2.5) {\textbf{Tầng Gold}\\ \texttt{splits/}\\ (Spatial / Temporal JSON)};
+
+        \draw[arr] (bronze) -- node[above, font=\scriptsize] {\texttt{ingestion}} (silver);
+        \draw[arr] (silver) -- node[above, font=\scriptsize] {\texttt{partition}} (gold);
+
+        % Row 2: Config & Core Training Engine
+        \node[stage] (cfg) at (0, 0) {\textbf{Cấu hình YAML}\\ \texttt{configs/}\\ (dataset, non\_iid)};
+        \node[core] (trainer) at (4.5, 0) {\textbf{FederatedTrainer}\\ (\texttt{src/federated/})\\ Centralized / Local / FL};
+        \node[stage] (models) at (9.0, 0) {\textbf{Mô hình dự báo}\\ \texttt{src/models/}\\ (STGCN, GRU, LSTM)};
+
+        \draw[arr] (cfg) -- (trainer);
+        \draw[arr] (gold.south) -- ++(0,-0.4) -| (trainer.north);
+        \draw[arr] (models) -- (trainer);
+
+        % Row 3: Evaluation & Reports
+        \node[reportout] (eval) at (4.5, -2.3) {\textbf{Đánh giá \& Báo cáo} (\texttt{src/utils/metrics.py}, \texttt{generate\_reports.py})\\ MAE, RMSE, MAPE, Fairness Gap $\rightarrow$ \texttt{reports/} (CSV, MD, PNG)};
+
+        \draw[arr] (trainer) -- node[right, font=\scriptsize] {Denormalize} (eval);
+    \end{tikzpicture}
+    
+    \caption{Kiến trúc tổng thể và luồng dữ liệu của hệ thống Traffic FL Benchmark.}
+    \label{fig:arch_dataflow}
+\end{figure}
+
+Cụ thể, mã nguồn cốt lõi trong \texttt{src/} được chia thành bốn phân hệ chính:
+\begin{itemize}
+    \item \texttt{src/data/}: Bao gồm \texttt{ingestion/} (tải dữ liệu thô), \texttt{transform/} (chuẩn hoá và tạo tensor 4D), \texttt{partition.py} (thuật toán chia Non-IID) và \texttt{data\_pipeline.py} (điều phối chuỗi xử lý).
+    \item \texttt{src/models/}: Chứa lớp trừu tượng \texttt{BaseForecaster} cùng các mô hình cụ thể (\texttt{temporal.py}, \texttt{spatio\_temporal.py}) và hàm khởi tạo \texttt{build\_model}.
+    \item \texttt{src/federated/}: Cài đặt hạ tầng FL gồm \texttt{ClientNode} (\texttt{client.py}), \texttt{FederatedServer} (\texttt{server.py}) và \texttt{FederatedTrainer} (\texttt{trainer.py}).
+    \item \texttt{src/utils/}: Cung cấp các tiện ích tái lập thực nghiệm (\texttt{seed.py}) và tính toán độ đo sau khử chuẩn hoá (\texttt{metrics.py}).
+\end{itemize}
+
 \subsubsection{Thiết kế cơ sở dữ liệu}
+Hệ thống lưu trữ dữ liệu theo cấu trúc tệp phân tầng (Medallion) nhằm tối ưu tốc độ đọc/ghi tensor đa chiều. Bảng~\ref{tab:repo_files} mô tả chi tiết các tệp dữ liệu thực tế trong kho lưu trữ, trong đó kích thước tensor tuân theo quy ước $(B, T, N, F)$ với $B$ là số mẫu cửa sổ trượt, $T=12$ là số bước thời gian (60 phút với chu kỳ 5 phút), $N=207$ là số nút cảm biến METR-LA và $F$ là số chiều đặc trưng.
+
+\begin{table}[H]
+\centering
+\caption{Mô tả chi tiết các tệp dữ liệu thực tế trong hệ thống.}
+\label{tab:repo_files}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llll}
+\toprule
+\textbf{Đường dẫn tệp} & \textbf{Kiểu dữ liệu} & \textbf{Kích thước (Shape)} & \textbf{Ý nghĩa chi tiết} \\
+\midrule
+\texttt{data/processed/METR-LA/train/X\_train.npy} & \texttt{float32} & $(23974, 12, 207, 2)$ & Tensor đầu vào tập huấn luyện (vận tốc + thời gian trong ngày) \\
+\texttt{data/processed/METR-LA/train/Y\_train.npy} & \texttt{float32} & $(23974, 12, 207, 1)$ & Tensor nhãn mục tiêu tập huấn luyện (vận tốc 12 bước tới) \\
+\texttt{data/processed/METR-LA/val/X\_val.npy}     & \texttt{float32} & $(3425, 12, 207, 2)$  & Tensor đầu vào tập kiểm định \\
+\texttt{data/processed/METR-LA/val/Y\_val.npy}     & \texttt{float32} & $(3425, 12, 207, 1)$  & Tensor nhãn mục tiêu tập kiểm định \\
+\texttt{data/processed/METR-LA/test/X\_test.npy}   & \texttt{float32} & $(6850, 12, 207, 2)$  & Tensor đầu vào tập kiểm thử \\
+\texttt{data/processed/METR-LA/test/Y\_test.npy}   & \texttt{float32} & $(6850, 12, 207, 1)$  & Tensor nhãn mục tiêu tập kiểm thử \\
+\texttt{data/processed/METR-LA/graph/adjacency\_matrix.npy} & \texttt{float32} & $(207, 207)$ & Ma trận kề đồ thị cảm biến chuẩn hoá \\
+\texttt{data/processed/METR-LA/graph/sensor\_ids.json} & \texttt{JSON} & 207 phần tử & Danh sách mã định danh của 207 trạm cảm biến \\
+\texttt{data/processed/METR-LA/scaler.pkl}         & \texttt{Pickle}  & -- & Tham số chuẩn hoá Z-score ($\mu, \sigma$) để khử chuẩn hoá \\
+\texttt{splits/spatial\_skew.json}                 & \texttt{JSON}    & 5 clients & Chỉ số phân cụm không gian (10, 123, 56, 16, 2 nút) \\
+\texttt{splits/temporal\_shift.json}               & \texttt{JSON}    & 5 clients & Chỉ số phân bổ mẫu theo giờ cao điểm / thấp điểm \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Dưới đây là trích đoạn cấu trúc JSON minh hoạ cách hệ thống lưu trữ phân hoạch Non-IID trong \texttt{splits/spatial\_skew.json} và \texttt{splits/temporal\_shift.json}:
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.48\textwidth}
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize, frame=single, breaklines=true]
+{
+  "scenario": "spatial_skew",
+  "num_nodes": 207,
+  "num_clients": 5,
+  "clients": {
+    "client_0": {
+      "num_nodes": 10,
+      "node_indices": [0, 4, 12, ...]
+    },
+    "client_1": {
+      "num_nodes": 123,
+      "node_indices": [1, 2, 3, ...]
+    }
+  }
+}
+\end{lstlisting}
+\caption{Cấu trúc \texttt{splits/spatial\_skew.json}.}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.48\textwidth}
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize, frame=single, breaklines=true]
+{
+  "scenario": "temporal_shift",
+  "num_samples": 23974,
+  "peak_hours": {"morning": [7,10], "evening": [16,19]},
+  "allocation": {
+    "peak_weights": [0.6, 0.475, 0.35, 0.225, 0.1]
+  },
+  "clients": {
+    "client_0": {"train_indices": [12, 13, ...]}
+  }
+}
+\end{lstlisting}
+\caption{Cấu trúc \texttt{splits/temporal\_shift.json}.}
+\end{subfigure}
+\caption{Minh hoạ cấu trúc tệp phân hoạch Non-IID tại tầng Gold.}
+\end{figure}
+
 \subsubsection{Thiết kế chi tiết bên trong}
+Hình~\ref{fig:uml_class} trình bày sơ đồ lớp (UML Class Diagram) thể hiện quan hệ kế thừa từ lớp trừu tượng \texttt{BaseForecaster} sang các mô hình cụ thể (\texttt{GRUForecaster}, \texttt{LSTMForecaster}, \texttt{STGCNForecaster}) cũng như quan hệ điều phối giữa \texttt{FederatedTrainer}, \texttt{FederatedServer} và \texttt{ClientNode}.
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[
+        scale=1.0, transform shape,
+        >=stealth,
+        uml/.style={rectangle, draw=black!80, fill=white, thick, font=\scriptsize, inner sep=3pt},
+        inherit/.style={->, >=open triangle 60, thick, draw=black!80},
+        assoc/.style={->, >=stealth, thick, draw=blue!70!black}
+    ]
+        % BaseForecaster
+        \node[uml, fill=blue!6] (base) at (4.7, 4.2) {
+            \begin{tabular}{@{}l@{}}
+                \textbf{\textit{BaseForecaster}} (\texttt{nn.Module}) \\ \hline
+                + \texttt{forward(x, adj)} : Tensor
+            \end{tabular}
+        };
+
+        % Subclasses
+        \node[uml] (gru) at (0, 2.0) {
+            \begin{tabular}{@{}l@{}}
+                \textbf{GRUForecaster} \\ \hline
+                - \texttt{gru}: nn.GRU \\
+                + \texttt{forward(x, adj)}
+            \end{tabular}
+        };
+        \node[uml] (lstm) at (4.7, 2.0) {
+            \begin{tabular}{@{}l@{}}
+                \textbf{LSTMForecaster} \\ \hline
+                - \texttt{lstm}: nn.LSTM \\
+                + \texttt{forward(x, adj)}
+            \end{tabular}
+        };
+        \node[uml] (stgcn) at (9.4, 2.0) {
+            \begin{tabular}{@{}l@{}}
+                \textbf{STGCNForecaster} \\ \hline
+                - \texttt{st\_blocks}: ModuleList \\
+                + \texttt{forward(x, adj)}
+            \end{tabular}
+        };
+
+        \draw[inherit] (gru.north) -- ++(0,0.4) -| (base.south);
+        \draw[inherit] (lstm.north) -- (base.south);
+        \draw[inherit] (stgcn.north) -- ++(0,0.4) -| (base.south);
+
+        % Federated classes
+        \node[uml, fill=orange!8] (trainer) at (0, -0.8) {
+            \begin{tabular}{@{}l@{}}
+                \textbf{FederatedTrainer} \\ \hline
+                - \texttt{server}: FederatedServer \\
+                - \texttt{clients}: List[ClientNode] \\
+                + \texttt{train\_round()}
+            \end{tabular}
+        };
+        \node[uml, fill=orange!8] (server) at (4.8, -0.8) {
+            \begin{tabular}{@{}l@{}}
+                \textbf{FederatedServer} \\ \hline
+                - \texttt{global\_model}: BaseForecaster \\
+                + \texttt{aggregate(weights, sizes)}
+            \end{tabular}
+        };
+        \node[uml, fill=orange!8] (client) at (9.6, -0.8) {
+            \begin{tabular}{@{}l@{}}
+                \textbf{ClientNode} \\ \hline
+                - \texttt{local\_model}: BaseForecaster \\
+                + \texttt{local\_train(global\_w, mu)}
+            \end{tabular}
+        };
+
+        \draw[assoc] (trainer.east) -- node[above, font=\scriptsize] {1..1} (server.west);
+        \draw[assoc] (server.east) -- node[above, font=\scriptsize] {1..K} (client.west);
+    \end{tikzpicture}
+    \caption{Sơ đồ lớp UML của phân hệ mô hình và hạ tầng Học liên kết.}
+    \label{fig:uml_class}
+\end{figure}
+
+Bảng~\ref{tab:methods_spec} liệt kê chi tiết tham số đầu vào/đầu ra và chức năng của các phương thức cốt lõi trong hệ thống.
+
+\begin{table}[H]
+\centering
+\caption{Đặc tả các phương thức chính trong hệ thống.}
+\label{tab:methods_spec}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llll}
+\toprule
+\textbf{Phương thức} & \textbf{Đầu vào} & \textbf{Đầu ra} & \textbf{Chức năng chính} \\
+\midrule
+\texttt{train\_round} & \texttt{round\_idx}, \texttt{global\_weights} & \texttt{val\_metrics} & Điều phối 1 vòng FL: phát tán trọng số, gọi client huấn luyện và tổng hợp \\
+\texttt{aggregate} & \texttt{client\_weights}, \texttt{sample\_sizes} & \texttt{new\_global\_weights} & Tổng hợp trọng số toàn cục theo tỷ lệ số mẫu $n_k / N$ (FedAvg) \\
+\texttt{evaluate\_horizons} & \texttt{y\_pred}, \texttt{y\_true}, \texttt{scaler} & \texttt{dict} (MAE, RMSE, MAPE) & Khử chuẩn hoá và tính sai số tại các chân trời 15, 30, 60 phút và Overall \\
+\texttt{compute\_fairness\_metrics} & \texttt{per\_node\_mae} & \texttt{Worst-Node}, \texttt{Worst-Decile}, \texttt{Gap} & Đánh giá độ công bằng phân bố sai số trên 207 nút cảm biến \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
 \subsubsection{Thiết kế giao diện}
+Giao diện tương tác của hệ thống tập trung vào tính minh bạch và khả năng tái lập thông qua tệp cấu hình trung tâm \texttt{configs/config.yaml} (Bảng~\ref{tab:config_yaml}) và kịch bản sinh báo cáo tự động \texttt{generate\_reports.py}.
+
+\begin{table}[H]
+\centering
+\caption{Giải thích các khoá cấu hình trong \texttt{configs/config.yaml}.}
+\label{tab:config_yaml}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lll}
+\toprule
+\textbf{Khoá cấu hình} & \textbf{Giá trị mặc định} & \textbf{Ý nghĩa} \\
+\midrule
+\texttt{project.seed} / \texttt{device} & \texttt{42} / \texttt{"cuda"} & Cố định hạt giống ngẫu nhiên và thiết bị tính toán \\
+\texttt{dataset.num\_nodes} / \texttt{features} & \texttt{207} / \texttt{2} & Số nút cảm biến và số đặc trưng đầu vào \\
+\texttt{dataset.time\_in} / \texttt{time\_out} & \texttt{12} / \texttt{12} & Độ dài cửa sổ lịch sử và chân trời dự báo (60 phút) \\
+\texttt{non\_iid.scenario} / \texttt{num\_clients} & \texttt{"spatial\_skew"} / \texttt{5} & Kịch bản phân hoạch Non-IID và số lượng client \\
+\texttt{model.name} / \texttt{hidden\_dim} & \texttt{"STGCN"} / \texttt{64} & Kiến trúc mô hình và số chiều ẩn \\
+\texttt{training.mode} / \texttt{batch\_size} & \texttt{"centralized"} / \texttt{64} & Chế độ huấn luyện và kích thước lô dữ liệu \\
+\texttt{training.learning\_rate} / \texttt{weight\_decay} & \texttt{0.001} / \texttt{0.0001} & Tốc độ học và hệ số điều chuẩn L2 của Adam \\
+\texttt{training.epochs} / \texttt{early\_stop\_patience} & \texttt{50} / \texttt{10} & Số epoch tối đa và ngưỡng dừng sớm \\
+\texttt{federated.algorithm} & \texttt{"FedAvg"} & Thuật toán tổng hợp (\texttt{FedAvg} hoặc \texttt{FedProx}) \\
+\texttt{federated.rounds} / \texttt{local\_epochs} & \texttt{50} / \texttt{3} & Số vòng giao tiếp FL và số epoch cục bộ mỗi vòng \\
+\texttt{federated.mu} & \texttt{0.01} & Hệ số phạt Proximal term cho thuật toán FedProx \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Luồng xử lý của \texttt{generate\_reports.py} gồm 3 bước: (1) Đọc toàn bộ tệp log JSON và tệp dự báo \texttt{.npz} trong \texttt{logs/}; (2) Tính toán lại các chỉ số tổng hợp và đa chân trời để xuất ra \texttt{benchmark\_summary.csv}, \texttt{benchmark\_horizons\_stgcn.csv} và \texttt{benchmark\_summary.md}; (3) Vẽ và lưu 4 biểu đồ PNG trực quan vào thư mục \texttt{reports/}.
+
 \subsection{Kết chương}
+Chương này đã trình bày chi tiết quá trình phân tích nghiệp vụ, mô hình hoá tương tác trong một vòng học liên kết, lựa chọn công nghệ và thiết kế kiến trúc phân tầng dữ liệu cũng như các thành phần lõi của hệ thống \textit{Traffic FL Benchmark}. Các thiết kế này là cơ sở trực tiếp cho việc cài đặt mã nguồn ở Chương 6 và đánh giá thực nghiệm ở Chương 7.
