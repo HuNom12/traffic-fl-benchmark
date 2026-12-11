@@ -114,22 +114,24 @@ def find_latest_run_name(
 # 2. SUY LUẬN TEST SET & TÍNH TOÁN ĐA CHÂN TRỜI (MULTI-HORIZON)
 # =====================================================================
 
-def evaluate_stgcn_models_horizons(
+def evaluate_models_horizons(
     cfg: Dict[str, Any],
     data_dict: Dict[str, Any],
     scaler: Tuple[float, float],
     logs_dict: Dict[str, Dict[str, Any]],
+    models: Tuple[str, ...] = ("STGCN", "GRU", "LSTM"),
     cache_dir: str = "logs",
 ) -> Tuple[List[Dict[str, Any]], Dict[str, np.ndarray], np.ndarray]:
-    """Chạy suy luận trên tập Test để đánh giá chi tiết theo 15m, 30m, 60m và Overall cho các mô hình STGCN."""
+    """Chạy suy luận trên tập Test để đánh giá chi tiết theo 15m, 30m, 60m và Overall cho các mô hình."""
     mean, std = scaler
     test_x = data_dict["test_x"]
     test_y = data_dict["test_y"]
     adj_global = data_dict["adjacency"]
 
     y_true_real = denormalize(test_y, mean, std)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    adj_tensor = torch.as_tensor(adj_global, dtype=torch.float32, device=device)
 
-    # Danh sách các mô hình STGCN trọng tâm cần đánh giá đa chân trời
     target_specs = [
         ("Centralized (Upper-bound)", "centralized", "none", "Adam"),
         ("FedAvg (Spatial Skew)", "federated", "spatial_skew", "FedAvg"),
@@ -137,117 +139,145 @@ def evaluate_stgcn_models_horizons(
         ("Local (Spatial Skew - Lower)", "local", "spatial_skew", "Adam"),
         ("FedAvg (Temporal Shift)", "federated", "temporal_shift", "FedAvg"),
         ("FedProx (Temporal Shift)", "federated", "temporal_shift", "FedProx"),
+        ("Local (Temporal Shift)", "local", "temporal_shift", "Adam"),
     ]
 
-    horizon_table_rows = []
-    predictions_24h_dict = {}
+    horizon_table_rows: List[Dict[str, Any]] = []
+    predictions_24h_dict: Dict[str, np.ndarray] = {}
 
-    print("\n[ĐÁNH GIÁ ĐA CHÂN TRỜI] Đang tính toán sai số tại 15m, 30m, 60m cho các mô hình STGCN...")
+    print(f"\n[ĐÁNH GIÁ ĐA CHÂN TRỜI] Thiết bị: {device} | Mô hình: {', '.join(models)}")
 
-    for display_label, mode, scenario, algo in target_specs:
-        rname = find_latest_run_name(logs_dict, "STGCN", mode, scenario, algo)
-        ckpt_path = ""
-        if rname and rname in logs_dict:
-            raw_ckpt = logs_dict[rname].get("checkpoint_path", "")
-            ckpt_path = raw_ckpt.replace("\\", os.sep) if raw_ckpt else os.path.join("checkpoints", f"{rname}.pt")
-        if not ckpt_path or not os.path.exists(ckpt_path):
-            print(f"  ! Bỏ qua {display_label}: không tìm thấy checkpoint ({ckpt_path or 'chưa có log'})")
-            continue
+    for model_name in models:
+        print(f"\n--- Đánh giá đa chân trời: {model_name} ---")
+        for display_label, mode, scenario, algo in target_specs:
+            rname = find_latest_run_name(logs_dict, model_name, mode, scenario, algo)
+            ckpt_path = ""
+            if rname and rname in logs_dict:
+                raw_ckpt = logs_dict[rname].get("checkpoint_path", "")
+                ckpt_path = raw_ckpt.replace("\\", os.sep) if raw_ckpt else os.path.join("checkpoints", f"{rname}.pt")
+            if not ckpt_path or not os.path.exists(ckpt_path):
+                print(f"  ! Bỏ qua {model_name} | {display_label}: không tìm thấy checkpoint ({ckpt_path or 'chưa có log'})")
+                continue
 
-        print(f"  + Đang suy luận: {display_label} ...")
-        if mode == "local" and scenario == "spatial_skew":
-            cache_file = os.path.join(cache_dir, f"{os.path.basename(ckpt_path).replace('.pt', '')}_global_preds.npz")
-            if os.path.exists(cache_file):
-                loaded = np.load(cache_file)
-                y_pred_24h_mean = loaded["y_pred_24h_mean"]
+            base_stem = os.path.basename(ckpt_path).replace(".pt", "")
+            horizons_cache = os.path.join(cache_dir, f"{base_stem}_horizons_cache.npz")
+            legacy_local_cache = os.path.join(cache_dir, f"{base_stem}_global_preds.npz")
+            legacy_preds_cache = os.path.join(cache_dir, f"{base_stem}_preds.npz")
+
+            y_pred_24h: Optional[np.ndarray] = None
+            h_results: Optional[List[Dict[str, Any]]] = None
+
+            if os.path.exists(horizons_cache):
+                loaded = np.load(horizons_cache)
+                y_pred_24h = loaded["y_pred_24h"]
                 h_results = json.loads(str(loaded["h_results_json"]))
+            elif mode == "local" and os.path.exists(legacy_local_cache):
+                loaded = np.load(legacy_local_cache)
+                y_pred_24h = loaded["y_pred_24h_mean"]
+                h_results = json.loads(str(loaded["h_results_json"]))
+            elif mode != "local" and os.path.exists(legacy_preds_cache):
+                loaded = np.load(legacy_preds_cache)
+                y_pred_real = loaded["y_pred_real"]
+                y_pred_24h = y_pred_real[:288]
+                h_results = evaluate_experiment_horizons(y_true_real, y_pred_real)
             else:
+                print(f"  + Đang suy luận: {model_name} | {display_label} ...")
                 ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-                local_weights = ckpt["local_models"]
+                bs = 128
 
-                client_h_results = []
-                preds_24h_clients = []
-                adj_tensor = torch.as_tensor(adj_global, dtype=torch.float32)
+                if mode == "local":
+                    local_weights = ckpt["local_models"]
+                    client_h_results = []
+                    preds_24h_clients = []
 
-                for c_idx, c_weight in enumerate(local_weights):
-                    sub_m = build_model("STGCN", 207, adj_global, cfg)
-                    sub_m.load_state_dict(c_weight)
-                    sub_m.eval()
+                    for c_weight in local_weights:
+                        sub_m = build_model(model_name, 207, adj_global, cfg).to(device)
+                        sub_m.load_state_dict(c_weight)
+                        sub_m.eval()
 
-                    preds_c = []
-                    bs = 128
+                        preds_c = []
+                        with torch.no_grad():
+                            for b_i in range(0, len(test_x), bs):
+                                bx = torch.from_numpy(test_x[b_i:b_i + bs].astype(np.float32)).to(device)
+                                out = sub_m(bx, adj=adj_tensor) if model_name == "STGCN" else sub_m(bx)
+                                preds_c.append(out.detach().cpu().numpy())
+                        y_pred_c_real = denormalize(np.concatenate(preds_c, axis=0), mean, std)
+                        preds_24h_clients.append(y_pred_c_real[:288])
+                        client_h_results.append(evaluate_experiment_horizons(y_true_real, y_pred_c_real))
+
+                    y_pred_24h = np.mean(preds_24h_clients, axis=0)
+                    h_results = []
+                    for h_idx in range(len(client_h_results[0])):
+                        h_name = client_h_results[0][h_idx]["horizon"]
+                        h_results.append({
+                            "horizon": h_name,
+                            "mae": round(float(np.mean([r[h_idx]["mae"] for r in client_h_results])), 4),
+                            "rmse": round(float(np.mean([r[h_idx]["rmse"] for r in client_h_results])), 4),
+                            "mape": round(float(np.mean([r[h_idx]["mape"] for r in client_h_results])), 2),
+                            "worst_node_mae": round(float(np.mean([r[h_idx]["worst_node_mae"] for r in client_h_results])), 4),
+                            "worst_decile_mae": round(float(np.mean([r[h_idx]["worst_decile_mae"] for r in client_h_results])), 4),
+                            "fairness_gap": round(float(np.mean([r[h_idx]["fairness_gap"] for r in client_h_results])), 4),
+                        })
+                else:
+                    model = build_model(model_name, 207, adj_global, cfg).to(device)
+                    model.load_state_dict(ckpt)
+                    model.eval()
+
+                    preds_list = []
                     with torch.no_grad():
                         for b_i in range(0, len(test_x), bs):
-                            bx = torch.from_numpy(test_x[b_i:b_i+bs].astype(np.float32))
-                            preds_c.append(sub_m(bx, adj=adj_tensor).numpy())
-                    y_pred_c_real = denormalize(np.concatenate(preds_c, axis=0), mean, std)
-                    preds_24h_clients.append(y_pred_c_real[:288])
-                    client_h_results.append(evaluate_experiment_horizons(y_true_real, y_pred_c_real))
+                            bx = torch.from_numpy(test_x[b_i:b_i + bs].astype(np.float32)).to(device)
+                            out = model(bx, adj=adj_tensor) if model_name == "STGCN" else model(bx)
+                            preds_list.append(out.detach().cpu().numpy())
+                    y_pred_norm = np.concatenate(preds_list, axis=0)
+                    y_pred_real = denormalize(y_pred_norm, mean, std)
 
-                y_pred_24h_mean = np.mean(preds_24h_clients, axis=0)
-                h_results = []
-                for h_idx in range(len(client_h_results[0])):
-                    h_name = client_h_results[0][h_idx]["horizon"]
-                    h_results.append({
-                        "horizon": h_name,
-                        "mae": round(float(np.mean([r[h_idx]["mae"] for r in client_h_results])), 4),
-                        "rmse": round(float(np.mean([r[h_idx]["rmse"] for r in client_h_results])), 4),
-                        "mape": round(float(np.mean([r[h_idx]["mape"] for r in client_h_results])), 2),
-                        "worst_node_mae": round(float(np.mean([r[h_idx]["worst_node_mae"] for r in client_h_results])), 4),
-                        "worst_decile_mae": round(float(np.mean([r[h_idx]["worst_decile_mae"] for r in client_h_results])), 4),
-                        "fairness_gap": round(float(np.mean([r[h_idx]["fairness_gap"] for r in client_h_results])), 4),
-                    })
+                    y_pred_24h = y_pred_real[:288]
+                    h_results = evaluate_experiment_horizons(y_true_real, y_pred_real)
 
-                np.savez_compressed(cache_file, y_pred_24h_mean=y_pred_24h_mean, h_results_json=json.dumps(h_results))
+                np.savez_compressed(
+                    horizons_cache,
+                    y_pred_24h=y_pred_24h,
+                    h_results_json=json.dumps(h_results),
+                )
 
-            predictions_24h_dict[display_label] = y_pred_24h_mean
-        else:
-            cache_file = os.path.join(cache_dir, f"{os.path.basename(ckpt_path).replace('.pt', '')}_preds.npz")
+            if model_name == "STGCN" and y_pred_24h is not None:
+                predictions_24h_dict[display_label] = y_pred_24h
 
-            if os.path.exists(cache_file):
-                loaded = np.load(cache_file)
-                y_pred_real = loaded["y_pred_real"]
-            else:
-                ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-                # Mô hình toàn cục 207 nút
-                model = build_model("STGCN", 207, adj_global, cfg)
-                model.load_state_dict(ckpt)
-                model.eval()
-
-                preds_list = []
-                bs = 128
-                with torch.no_grad():
-                    for b_i in range(0, len(test_x), bs):
-                        bx = torch.from_numpy(test_x[b_i:b_i+bs].astype(np.float32))
-                        preds_list.append(model(bx).numpy())
-                y_pred_norm = np.concatenate(preds_list, axis=0)
-                y_pred_real = denormalize(y_pred_norm, mean, std)
-
-                # Lưu cache để không cần tính lại lần sau
-                np.savez_compressed(cache_file, y_pred_real=y_pred_real)
-
-            # Lưu 288 bước đầu tiên (1 ngày 24h) để vẽ chuỗi thời gian
-            predictions_24h_dict[display_label] = y_pred_real[:288]
-
-            # Đánh giá các horizon
-            h_results = evaluate_experiment_horizons(y_true_real, y_pred_real)
-
-        for row in h_results:
-            horizon_table_rows.append({
-                "Model": "STGCN",
-                "Mode": mode,
-                "Algorithm": algo,
-                "Scenario": scenario,
-                "Horizon": row["horizon"],
-                "MAE (mph)": row["mae"],
-                "RMSE (mph)": row["rmse"],
-                "MAPE (%)": row["mape"],
-                "Worst-Node MAE": row["worst_node_mae"],
-                "Worst-Decile MAE": row["worst_decile_mae"],
-                "Fairness Gap": row["fairness_gap"],
-            })
+            for row in h_results or []:
+                horizon_table_rows.append({
+                    "Model": model_name,
+                    "Mode": mode,
+                    "Algorithm": algo,
+                    "Scenario": scenario,
+                    "Horizon": row["horizon"],
+                    "MAE (mph)": row["mae"],
+                    "RMSE (mph)": row["rmse"],
+                    "MAPE (%)": row["mape"],
+                    "Worst-Node MAE": row["worst_node_mae"],
+                    "Worst-Decile MAE": row["worst_decile_mae"],
+                    "Fairness Gap": row["fairness_gap"],
+                })
 
     return horizon_table_rows, predictions_24h_dict, y_true_real[:288]
+
+
+def evaluate_stgcn_models_horizons(
+    cfg: Dict[str, Any],
+    data_dict: Dict[str, Any],
+    scaler: Tuple[float, float],
+    logs_dict: Dict[str, Dict[str, Any]],
+    cache_dir: str = "logs",
+) -> Tuple[List[Dict[str, Any]], Dict[str, np.ndarray], np.ndarray]:
+    """Hàm tương thích ngược chỉ đánh giá đa chân trời cho mô hình STGCN."""
+    return evaluate_models_horizons(
+        cfg=cfg,
+        data_dict=data_dict,
+        scaler=scaler,
+        logs_dict=logs_dict,
+        models=("STGCN",),
+        cache_dir=cache_dir,
+    )
 
 
 # =====================================================================
@@ -547,7 +577,9 @@ def plot_model_comparison(summary_df: pd.DataFrame, report_dir: str):
         ("Local (Spatial)", "local", "spatial_skew","none"),
         ("Local (Temporal)", "local", "temporal_shift", "none"),
         ("FedProx (Spatial)", "federated", "spatial_skew", "FedProx"),
-        ("FedProx (Temporal)", "federated", "temporal_shift", "FedProx")
+        ("FedProx (Temporal)", "federated", "temporal_shift", "FedProx"),
+        ("FedAvg (Spatial)", "federated", "spatial_skew", "FedAvg"),
+        ("FedAvg (Temporal)", "federated", "temporal_shift", "FedAvg")
     ]
 
     models = ["STGCN", "GRU", "LSTM"]
@@ -609,10 +641,19 @@ def build_and_export_real_benchmark_reports(
     """Xuất các bảng báo cáo tóm tắt ra CSV và Markdown chuẩn khoa học."""
     os.makedirs(report_dir, exist_ok=True)
 
-    # 1. Bảng 1: Đa chân trời dự báo STGCN
-    h_df = pd.DataFrame(horizon_rows)
-    h_csv_path = os.path.join(report_dir, "benchmark_horizons_stgcn.csv")
-    h_df.to_csv(h_csv_path, index=False)
+    # 1. Bảng 1: Đa chân trời dự báo (STGCN, GRU, LSTM)
+    h_all_df = pd.DataFrame(horizon_rows)
+    h_all_csv_path = os.path.join(report_dir, "benchmark_horizons_all.csv")
+    h_all_df.to_csv(h_all_csv_path, index=False)
+
+    per_model_horizon_dfs: Dict[str, pd.DataFrame] = {}
+    per_model_csv_paths: List[str] = []
+    for m_name in ("STGCN", "GRU", "LSTM"):
+        m_df = h_all_df[h_all_df["Model"] == m_name].reset_index(drop=True)
+        per_model_horizon_dfs[m_name] = m_df
+        m_csv_path = os.path.join(report_dir, f"benchmark_horizons_{m_name.lower()}.csv")
+        m_df.to_csv(m_csv_path, index=False)
+        per_model_csv_paths.append(m_csv_path)
 
     # 2. Bảng 2: Bảng tổng hợp toàn bộ 21 thực nghiệm (kèm tính công bằng Fairness)
     full_rows = []
@@ -662,9 +703,15 @@ def build_and_export_real_benchmark_reports(
     md_content += "> Đơn vị đo lường: Vận tốc tính theo dặm/giờ (mph), MAPE tính theo phần trăm (%).\n"
     md_content += "> Dữ liệu thực nghiệm thu thập từ 21 luồng huấn luyện thực tế trên đồ thị METR-LA (207 cảm biến).\n\n"
 
-    md_content += "## 1. Bảng So Sánh Hiệu Năng Đa Chân Trời (STGCN Multi-Horizon Benchmark)\n\n"
-    md_content += _df_to_markdown(h_df)
-    md_content += "\n\n*Ghi chú:* Chân trời 15 min (bước 3), 30 min (bước 6), 60 min (bước 12) và Overall (trung bình 12 bước).\n\n"
+    md_content += "## 1. Bảng So Sánh Hiệu Năng Đa Chân Trời (Multi-Horizon Benchmark)\n\n"
+    for idx, m_name in enumerate(("STGCN", "GRU", "LSTM"), start=1):
+        md_content += f"### 1.{idx} Mô hình {m_name}\n\n"
+        m_df = per_model_horizon_dfs.get(m_name, pd.DataFrame())
+        if not m_df.empty:
+            md_content += _df_to_markdown(m_df) + "\n\n"
+        else:
+            md_content += f"*Chưa có dữ liệu đánh giá đa chân trời cho {m_name}.*\n\n"
+    md_content += "*Ghi chú:* Chân trời 15 min (bước 3), 30 min (bước 6), 60 min (bước 12) và Overall (trung bình 12 bước).\n\n"
 
     md_content += "## 2. Bảng Tổng Hợp 21 Luồng Huấn Luyện Toàn Mạng (STGCN vs GRU vs LSTM)\n\n"
     md_content += _df_to_markdown(full_df)
@@ -683,7 +730,9 @@ def build_and_export_real_benchmark_reports(
 
     print(f"\n[XUẤT BÁO CÁO] Đã lưu thành công các báo cáo chuẩn khoa học tại:")
     print(f"  + {full_csv_path}")
-    print(f"  + {h_csv_path}")
+    print(f"  + {h_all_csv_path}")
+    for p in per_model_csv_paths:
+        print(f"  + {p}")
     print(f"  + {md_path}")
 
 
@@ -713,12 +762,13 @@ def run_reports_pipeline(log_dir: str = "logs", report_dir: str = "reports", for
     data_dict = load_metr_la("data/processed/METR-LA")
     scaler = load_scaler("data/processed/METR-LA/scaler.pkl")
 
-    # 3. Đánh giá đa chân trời và chuẩn bị chuỗi thời gian 24h
-    horizon_rows, predictions_24h_dict, y_true_24h = evaluate_stgcn_models_horizons(
+    # 3. Đánh giá đa chân trời (STGCN, GRU, LSTM) và chuẩn bị chuỗi thời gian 24h
+    horizon_rows, predictions_24h_dict, y_true_24h = evaluate_models_horizons(
         cfg=cfg,
         data_dict=data_dict,
         scaler=scaler,
         logs_dict=logs_dict,
+        models=("STGCN", "GRU", "LSTM"),
         cache_dir=log_dir,
     )
 
