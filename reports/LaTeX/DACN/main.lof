@@ -1,0 +1,13 @@
+\babel@toc {american}{}\relax 
+\contentsline {figure}{\numberline {1}{\ignorespaces Cấu trúc khối ST-Conv dạng Sandwich trong mô hình STGCN.}}{17}{figure.caption.3}%
+\contentsline {figure}{\numberline {2}{\ignorespaces Chu trình bốn pha trong một vòng giao tiếp của Học liên bang.}}{18}{figure.caption.5}%
+\contentsline {figure}{\numberline {3}{\ignorespaces Đối chiếu biểu đồ tuần tự giữa chế độ \textit {Centralized} và \textit {Local}.}}{59}{figure.caption.13}%
+\contentsline {figure}{\numberline {4}{\ignorespaces Biểu đồ tuần tự (Sequence Diagram) của một vòng huấn luyện liên kết.}}{59}{figure.caption.14}%
+\contentsline {figure}{\numberline {5}{\ignorespaces Kiến trúc tổng thể và luồng dữ liệu của hệ thống Traffic FL Benchmark.}}{61}{figure.caption.15}%
+\contentsline {figure}{\numberline {6}{\ignorespaces Minh hoạ cấu trúc tệp phân hoạch Non-IID tại tầng Gold.}}{62}{figure.caption.17}%
+\contentsline {figure}{\numberline {7}{\ignorespaces Sơ đồ lớp UML của phân hệ mô hình và hạ tầng Học liên kết.}}{63}{figure.caption.18}%
+\contentsline {figure}{\numberline {8}{\ignorespaces So sánh MAE giữa Local, FedAvg và FedProx trên 5 cụm client (\textit {spatial\_skew}).}}{95}{figure.caption.32}%
+\contentsline {figure}{\numberline {9}{\ignorespaces Đường cong hội tụ so sánh giữa các chế độ và thuật toán huấn luyện.}}{96}{figure.caption.33}%
+\contentsline {figure}{\numberline {10}{\ignorespaces So sánh tương quan hiệu năng giữa các mô hình STGCN, GRU và LSTM.}}{96}{figure.caption.34}%
+\contentsline {figure}{\numberline {11}{\ignorespaces Phân phối sai số và tính công bằng giữa các nút cảm biến (Boxplot).}}{97}{figure.caption.35}%
+\contentsline {figure}{\numberline {12}{\ignorespaces So sánh chuỗi thời gian dự báo 24 giờ và giá trị thực tế tại các trạm tiêu biểu.}}{97}{figure.caption.36}%
