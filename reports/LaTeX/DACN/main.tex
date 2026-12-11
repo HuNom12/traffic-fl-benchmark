@@ -8,40 +8,11 @@
 \usepackage{a4wide,amssymb,epsfig,latexsym,array,hhline,fancyhdr}
 \usepackage[american]{babel}
 \usepackage[autostyle=false]{csquotes}
-\usepackage[style=apa, citestyle=numeric, backend=biber, sorting=none]{biblatex}
-% \usepackage{apacite}
 \usepackage[toc,page]{appendix}
 \usepackage{pifont,amssymb}
 \newcommand{\emptysquare}{$\square$}
 \newcommand{\checkedsquare}{\makebox[0pt][l]{\raisebox{1pt}[0pt][0pt]{\large\hspace{1pt}\cmark}}$\square$}
 \newcommand{\cmark}{\ding{51}}
-
-\DeclareFieldFormat{labelnumberwidth}{\mkbibbrackets{#1}}
-
-\defbibenvironment{bibliography}
-  {\list
-     {\printtext[labelnumberwidth]{%
-      \printfield{labelprefix}%
-      \printfield{labelnumber}}}
-     {\setlength{\labelwidth}{\labelnumberwidth}%
-      \setlength{\leftmargin}{\labelwidth}%
-      \setlength{\labelsep}{\biblabelsep}%
-      \addtolength{\leftmargin}{\labelsep}%
-      \setlength{\itemsep}{\bibitemsep}%
-      \setlength{\parsep}{\bibparsep}}%
-      \renewcommand*{\makelabel}[1]{\hss##1}}
-  {\endlist}
-  {\item}
-
-\addbibresource{newrefs.bib}
-% \newcommand*{\captionsource}[2]{%
-% \centering
-%   \caption[{#1}]{%
-%     #1%
-%     \\\hspace{\linewidth}%
-%     \textbf{Source:} #2%
-%   }%
-% }
 
 \usepackage{vcell}
 \usepackage{tabularray}
@@ -333,11 +304,9 @@ Nhằm tạo ra một hệ quy chiếu chuẩn mực, đề tài này tập trun
 \addcontentsline{toc}{section}{Tuyên bố sử dụng AI}
 
 \newpage
-% \section*{Tài liệu tham khảo}
 \addcontentsline{toc}{section}{Tài liệu tham khảo}
-% \bibliographystyle{apa}
-% \bibliography{refs.bib} % Entries are in the refs.bib file
-\printbibliography
+\bibliographystyle{plain}
+\bibliography{newrefs}
 
 
 \newpage

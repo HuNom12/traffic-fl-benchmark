@@ -1,4 +1,1004 @@
 \section{Hiện thực và kiểm thử}
-\subsection{Hiện thực}
-\subsection{Kiểm thử}
+
+Chương này trình bày quá trình hiện thực hệ thống Traffic FL Benchmark dựa trên thiết kế đã đề xuất ở các chương trước. Nội dung tập trung vào tổ chức mã nguồn, hiện thực pipeline dữ liệu, xây dựng các mô hình dự báo, triển khai cơ chế học liên bang, cấu hình thực nghiệm và kiểm thử các thành phần của hệ thống.
+
+Hệ thống được xây dựng nhằm hỗ trợ đánh giá các mô hình dự báo giao thông không gian -- thời gian trong ba chế độ huấn luyện: Centralized, Local và Federated. Trong đó, GRU, LSTM và STGCN được sử dụng làm các mô hình dự báo; FedAvg và FedProx được triển khai để thực hiện tổng hợp mô hình trong chế độ Federated. Hai kịch bản dữ liệu Non-IID được xem xét gồm Spatial Skew và Temporal Shift.
+
+Quá trình hiện thực được tổ chức theo hướng tách biệt các thành phần xử lý dữ liệu, mô hình học sâu, điều phối huấn luyện, tổng hợp tham số và đánh giá. Cách tổ chức này giúp giảm sự phụ thuộc giữa các mô-đun, tạo điều kiện kiểm thử độc lập và hỗ trợ mở rộng benchmark trong tương lai.
+
+\subsection{Môi trường và công nghệ hiện thực}
+
+Hệ thống được hiện thực bằng Python và sử dụng PyTorch làm nền tảng xây dựng, huấn luyện các mô hình học sâu. Các thư viện xử lý dữ liệu và trực quan hóa được sử dụng để chuẩn bị dữ liệu, tính toán chỉ số đánh giá và tạo báo cáo thực nghiệm.
+
+\begin{table}[H]
+\centering
+\caption{Các công nghệ và thư viện sử dụng trong hệ thống.}
+\label{tab:implementation_environment}
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Công nghệ} & \textbf{Vai trò trong hệ thống} \\
+\midrule
+Python & Ngôn ngữ lập trình chính, triển khai các mô-đun xử lý dữ liệu và huấn luyện. \\
+PyTorch & Xây dựng kiến trúc GRU, LSTM, STGCN và thực hiện tối ưu tham số. \\
+NumPy & Xử lý các mảng số, thống kê và các phép toán trên dữ liệu. \\
+Pandas & Đọc, tổ chức và phân tích dữ liệu giao thông. \\
+Matplotlib & Trực quan hóa quá trình huấn luyện và kết quả đánh giá. \\
+PyYAML & Đọc cấu hình thực nghiệm từ các tệp YAML. \\
+pytest & Xây dựng và thực thi các kiểm thử tự động. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Các thành phần được tổ chức theo mô-đun để mỗi nhóm chức năng có thể được phát triển và kiểm tra riêng biệt. Việc sử dụng cấu hình YAML giúp tách các tham số thực nghiệm khỏi mã nguồn, hạn chế việc phải thay đổi chương trình khi thử nghiệm với mô hình hoặc kịch bản dữ liệu khác nhau.
+
+\subsection{Tổ chức mã nguồn}
+
+Mã nguồn được tổ chức theo các phân hệ có trách nhiệm riêng, bao gồm xử lý dữ liệu, mô hình dự báo, học liên bang, đánh giá và điều phối thực nghiệm. Cấu trúc này nhằm đảm bảo các chế độ huấn luyện sử dụng chung giao diện dữ liệu và mô hình, đồng thời có thể thay đổi thuật toán hoặc cấu hình mà không ảnh hưởng đến toàn bộ hệ thống.
+
+\begin{table}[H]
+\centering
+\caption{Tổ chức các phân hệ hiện thực.}
+\label{tab:source_modules}
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Đường dẫn} & \textbf{Trách nhiệm chính} \\
+\midrule
+\texttt{run.py} & Điểm vào CLI, tiếp nhận tham số, khởi tạo mô hình và điều phối các chế độ huấn luyện. \\
+\texttt{generate\_reports.py} & Nạp log và checkpoint, thực hiện suy luận trên tập kiểm tra và sinh báo cáo thực nghiệm. \\
+\texttt{src/data/dataset.py} & Nạp dữ liệu đã xử lý, kiểm tra tensor và tạo DataLoader. \\
+\texttt{src/data/partition.py} & Xây dựng các kịch bản phân hoạch Spatial Skew và Temporal Shift. \\
+\texttt{src/models/base.py} & Định nghĩa giao diện chung \texttt{BaseForecaster}. \\
+\texttt{src/models/temporal.py} & Hiện thực các mô hình dự báo chuỗi GRU và LSTM. \\
+\texttt{src/models/spatio\_temporal.py} & Hiện thực mô hình STGCN với các phép tích chập thời gian và không gian. \\
+\texttt{src/federated/client.py} & Quản lý huấn luyện cục bộ tại client và hàm mục tiêu FedProx. \\
+\texttt{src/federated/server.py} & Quản lý mô hình toàn cục và tổng hợp trọng số theo số lượng mẫu. \\
+\texttt{src/federated/trainer.py} & Điều phối quá trình huấn luyện giữa server và các client. \\
+\texttt{src/utils/metrics.py} & Thực hiện khử chuẩn hóa và tính toán MAE, RMSE, MAPE. \\
+\texttt{src/utils/post\_process.py} & Tính sai số theo nút, chỉ số công bằng, đa chân trời và xuất báo cáo. \\
+\texttt{src/utils/seed.py} & Thiết lập seed cho Python, NumPy và PyTorch nhằm hỗ trợ khả năng tái lập. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Có thể chia cấu trúc trên thành bốn nhóm chức năng chính:
+
+\begin{itemize}
+    \item \textbf{Nhóm dữ liệu:} chịu trách nhiệm nạp, kiểm tra, tạo DataLoader và phân hoạch dữ liệu theo các kịch bản Non-IID.
+    \item \textbf{Nhóm mô hình:} cung cấp các kiến trúc dự báo với giao diện đầu vào và đầu ra thống nhất.
+    \item \textbf{Nhóm học liên bang:} quản lý quá trình huấn luyện tại client, truyền tham số và tổng hợp mô hình tại server.
+    \item \textbf{Nhóm đánh giá và điều phối:} thực thi thực nghiệm, ghi nhận kết quả, tính toán chỉ số và sinh báo cáo.
+\end{itemize}
+
+Điểm quan trọng trong cách tổ chức này là các mô hình không cần biết dữ liệu được huấn luyện theo chế độ Centralized, Local hay Federated. Tương tự, các hàm đánh giá không phụ thuộc vào thuật toán tối ưu được sử dụng. Nhờ đó, benchmark có thể so sánh các phương pháp trên cùng một giao diện và quy trình đánh giá.
+
+\subsection{Hiện thực pipeline dữ liệu}
+
+Pipeline dữ liệu chuyển dữ liệu giao thông đã xử lý thành đầu vào thống nhất cho các mô hình dự báo. Đây là thành phần quan trọng vì sự khác biệt trong dữ liệu đầu vào, chuẩn hóa hoặc cách phân hoạch có thể ảnh hưởng trực tiếp đến tính công bằng của quá trình so sánh thực nghiệm.
+
+\subsubsection{Nạp và kiểm tra dữ liệu}
+
+Module \texttt{src/data/dataset.py} chịu trách nhiệm nạp sáu tensor tương ứng với tập huấn luyện, kiểm định và kiểm tra, bao gồm tensor đầu vào và tensor nhãn của từng tập. Ngoài ra, module còn nạp ma trận kề và các tham số chuẩn hóa được sử dụng trong quá trình tiền xử lý.
+
+Dữ liệu được tổ chức theo các kích thước:
+
+\[
+X \in \mathbb{R}^{B \times 12 \times 207 \times 2}
+\]
+
+\[
+Y \in \mathbb{R}^{B \times 12 \times 207 \times 1}
+\]
+
+Trong đó:
+\begin{itemize}
+    \item $B$ là số lượng mẫu trong tập dữ liệu.
+    \item $12$ ở chiều thời gian đầu vào biểu diễn 12 bước lịch sử.
+    \item $207$ là số lượng cảm biến giao thông trong METR-LA.
+    \item $2$ là số lượng đặc trưng đầu vào.
+    \item Chiều đặc trưng đầu ra bằng $1$, tương ứng với biến tốc độ giao thông cần dự báo.
+\end{itemize}
+
+Ma trận kề được biểu diễn dưới dạng:
+
+\[
+A \in \mathbb{R}^{207 \times 207}
+\]
+
+Ma trận này mô tả quan hệ không gian giữa các cảm biến và được sử dụng bởi mô hình STGCN.
+
+Trước khi tạo DataLoader, hệ thống thực hiện các bước kiểm tra nhằm phát hiện dữ liệu không hợp lệ:
+
+\begin{enumerate}
+    \item Kiểm tra kích thước tensor đầu vào và tensor nhãn có đúng định dạng yêu cầu hay không.
+    \item Kiểm tra số lượng mẫu giữa đầu vào và nhãn có tương ứng hay không.
+    \item Kiểm tra kích thước ma trận kề có tương thích với số lượng cảm biến.
+    \item Kiểm tra các giá trị NaN và Inf trong tensor cũng như ma trận kề.
+    \item Kiểm tra dữ liệu được nạp có đầy đủ các thành phần cần thiết cho quá trình huấn luyện hay không.
+\end{enumerate}
+
+Việc kiểm tra ngay tại bước nạp dữ liệu giúp phát hiện lỗi sớm, tránh trường hợp chương trình chỉ phát sinh lỗi khi mô hình bắt đầu thực hiện phép tính trên tensor.
+
+Sau khi kiểm tra, dữ liệu được đóng gói trong lớp \texttt{StandardTrafficDataset} và chuyển thành các DataLoader tương ứng. DataLoader của tập huấn luyện được thiết lập chế độ xáo trộn nhằm hỗ trợ quá trình tối ưu mô hình. Trong khi đó, validation và test không xáo trộn để giữ thứ tự dữ liệu ổn định trong quá trình đánh giá.
+
+\subsubsection{Chuẩn hóa dữ liệu và tạo cửa sổ trượt}
+
+Dữ liệu tốc độ giao thông có thể có khoảng giá trị và độ phân tán khác nhau giữa các cảm biến. Do đó, hệ thống sử dụng phương pháp chuẩn hóa Z-score để đưa dữ liệu về cùng thang đo.
+
+Với giá trị tốc độ $x$, công thức chuẩn hóa được xác định như sau:
+
+\[
+x_{\text{norm}} =
+\frac{x-\mu_{\text{train}}}{\sigma_{\text{train}}}
+\]
+
+Trong đó:
+\begin{itemize}
+    \item $\mu_{\text{train}}$ là giá trị trung bình được tính từ tập huấn luyện.
+    \item $\sigma_{\text{train}}$ là độ lệch chuẩn được tính từ tập huấn luyện.
+\end{itemize}
+
+Các tham số này được sử dụng chung cho tập validation và test. Hai tập dữ liệu này không tự tính lại mean và standard deviation, nhằm tránh sử dụng thông tin thống kê từ dữ liệu tương lai trong quá trình huấn luyện.
+
+Sau khi chuẩn hóa, dữ liệu được chuyển thành các mẫu thông qua kỹ thuật cửa sổ trượt. Với khoảng thời gian lấy mẫu 5 phút, hệ thống sử dụng 12 bước dữ liệu lịch sử để dự báo 12 bước tiếp theo.
+
+Một mẫu đầu vào và đầu ra có thể được biểu diễn như sau:
+
+\[
+X_t =
+[x_{t-11},x_{t-10},\ldots,x_t]
+\]
+
+\[
+Y_t =
+[v_{t+1},v_{t+2},\ldots,v_{t+12}]
+\]
+
+Trong đó $x_t$ biểu diễn các đặc trưng đầu vào tại thời điểm $t$, còn $v_t$ biểu diễn giá trị tốc độ giao thông cần dự báo.
+
+Với cấu hình hiện tại:
+\begin{itemize}
+    \item Độ dài lịch sử: 12 bước, tương ứng 60 phút.
+    \item Độ dài dự báo: 12 bước, tương ứng 60 phút.
+    \item Khoảng lấy mẫu: 5 phút.
+\end{itemize}
+
+Khi đánh giá mô hình, giá trị dự báo được chuyển ngược về đơn vị tốc độ ban đầu bằng công thức:
+
+\[
+y_{\text{real}} =
+y_{\text{norm}}\sigma_{\text{train}}
++\mu_{\text{train}}
+\]
+
+Việc khử chuẩn hóa trước khi tính các chỉ số sai số giúp kết quả có thể được diễn giải trực tiếp theo đơn vị tốc độ giao thông, thay vì nằm trên thang đo chuẩn hóa.
+
+\subsubsection{Hiện thực phân hoạch Spatial Skew}
+
+Spatial Skew mô phỏng tình huống các client sở hữu những khu vực cảm biến có đặc điểm giao thông và cấu trúc không gian khác nhau.
+
+Trong hệ thống, 207 cảm biến được biểu diễn thành các nút của đồ thị giao thông. Cần phân biệt rằng cảm biến là nút trong đồ thị, trong khi client là một đơn vị tham gia huấn luyện liên bang và có thể quản lý một tập hợp cảm biến.
+
+Để xây dựng phân hoạch, hệ thống kết hợp hai nhóm đặc trưng.
+
+\textbf{Nhóm đặc trưng thống kê tốc độ:}
+
+Đối với mỗi cảm biến, hệ thống tính toán các thống kê mô tả từ chuỗi tốc độ, bao gồm:
+\begin{itemize}
+    \item Giá trị trung bình (Mean).
+    \item Độ lệch chuẩn (Standard Deviation).
+    \item Phân vị thứ 25 (Percentile 25).
+    \item Trung vị (Median).
+    \item Phân vị thứ 75 (Percentile 75).
+\end{itemize}
+
+Nhóm đặc trưng này phản ánh sự khác biệt về mức tốc độ và mức độ biến động giao thông giữa các cảm biến.
+
+\textbf{Nhóm đặc trưng cấu trúc không gian:}
+
+Hệ thống sử dụng embedding phổ được xây dựng từ ma trận kề đối xứng sau chuẩn hóa. Các eigenvector tương ứng với những eigenvalue lớn nhất được sử dụng để biểu diễn đặc trưng cấu trúc đồ thị của từng cảm biến.
+
+Nhóm đặc trưng này giúp biểu diễn sự khác biệt về vị trí tương đối và quan hệ kết nối giữa các cảm biến trong đồ thị.
+
+Hai nhóm đặc trưng sau đó được chuẩn hóa Z-score và ghép lại theo trọng số $1:0.5$. Cụ thể, nhóm đặc trưng thống kê tốc độ có trọng số lớn hơn nhóm embedding cấu trúc không gian.
+
+Trên vector đặc trưng kết hợp, hệ thống sử dụng thuật toán K-Means++ với seed 42 để phân cụm 207 cảm biến thành 5 client.
+
+Kết quả phân hoạch hiện tại có quy mô:
+
+\[
+[10,\;123,\;56,\;16,\;2]
+\]
+
+tương ứng với số lượng cảm biến được phân bổ cho client 0 đến client 4.
+
+Kết quả cho thấy các client có quy mô không đồng đều. Đây là đặc điểm được tạo ra bởi quá trình phân cụm dựa trên đặc trưng dữ liệu và cấu trúc đồ thị, thay vì chia cảm biến thành các nhóm có kích thước bằng nhau.
+
+Hệ thống kiểm tra tính toàn vẹn của phân hoạch bằng hai điều kiện:
+
+\[
+\bigcup_{k=1}^{5} V_k = V
+\]
+
+\[
+V_i \cap V_j = \varnothing,
+\quad \forall i \neq j
+\]
+
+Trong đó $V$ là tập hợp 207 cảm biến và $V_k$ là tập cảm biến thuộc client $k$.
+
+Hai điều kiện trên đảm bảo tất cả cảm biến đều được phân bổ và không có cảm biến nào xuất hiện đồng thời ở nhiều client.
+
+\subsubsection{Hiện thực phân hoạch Temporal Shift}
+
+Temporal Shift mô phỏng sự khác biệt về phân phối thời gian giữa các client. Thay vì phân chia cảm biến theo đặc điểm không gian, kịch bản này phân chia các mẫu dữ liệu dựa trên thời điểm xuất hiện của chúng.
+
+Hệ thống xác định hai khoảng thời gian cao điểm trong ngày:
+
+\begin{itemize}
+    \item Cao điểm buổi sáng: 07:00--10:00.
+    \item Cao điểm buổi chiều: 16:00--19:00.
+\end{itemize}
+
+Mỗi mẫu được phân loại dựa trên thời điểm kết thúc của cửa sổ dữ liệu. Nhờ đó, việc phân loại phản ánh thời điểm mà mô hình thực hiện dự báo.
+
+Hệ thống sử dụng vector trọng số sau để quy định mức độ ưu tiên phân bổ các mẫu thuộc nhóm cao điểm:
+
+\[
+p_{\text{peak}} =
+[0.60,\;0.475,\;0.35,\;0.225,\;0.10]
+\]
+
+Vector trọng số của nhóm ngoài giờ cao điểm được xác định theo chiều ngược lại:
+
+\[
+p_{\text{off-peak}} =
+[0.10,\;0.225,\;0.35,\;0.475,\;0.60]
+\]
+
+Cách thiết lập này tạo ra sự khác biệt về tỷ lệ mẫu cao điểm giữa các client. Client đầu tiên có tỷ lệ mẫu cao điểm lớn hơn, trong khi client cuối cùng có xu hướng nhận nhiều mẫu ngoài giờ cao điểm hơn.
+
+Quá trình phân bổ được thực hiện không trùng lặp bằng phương pháp Largest Remainder. Phương pháp này giúp chuyển các tỷ lệ phân bổ thành số lượng mẫu nguyên, đồng thời đảm bảo tổng số mẫu sau phân hoạch không thay đổi.
+
+Với 23.974 mẫu huấn luyện, kết quả phân bổ hiện tại như sau:
+
+\[
+n =
+[3077,\;3936,\;4795,\;5653,\;6513]
+\]
+
+Tỷ lệ mẫu cao điểm tương ứng của năm client là:
+
+\[
+[66.59\%,\;41.21\%,\;24.92\%,\;13.59\%,\;5.25\%]
+\]
+
+Kết quả thể hiện sự khác biệt rõ ràng về phân phối thời gian giữa các client. Client 0 có tỷ lệ mẫu cao điểm lớn nhất, trong khi client 4 có tỷ lệ thấp nhất.
+
+Tính toàn vẹn của phân hoạch được kiểm tra thông qua tổng số mẫu và tính không giao nhau giữa các tập dữ liệu:
+
+\[
+\sum_{k=1}^{5} n_k = 23974
+\]
+
+Đồng thời, mỗi mẫu chỉ được gán cho đúng một client. Điều này đảm bảo dữ liệu không bị nhân bản hoặc thất lạc trong quá trình phân chia.
+
+\subsection{Hiện thực các mô hình dự báo}
+
+Hệ thống triển khai ba mô hình dự báo gồm GRU, LSTM và STGCN. Hai mô hình GRU và LSTM được sử dụng làm baseline dựa trên chuỗi thời gian, trong khi STGCN khai thác đồng thời thông tin thời gian và cấu trúc đồ thị giao thông.
+
+\subsubsection{Giao diện mô hình chung}
+
+Để đảm bảo các mô hình có thể được sử dụng trong cùng một quy trình huấn luyện, hệ thống định nghĩa lớp cơ sở \texttt{BaseForecaster}.
+
+Lớp này quy định giao diện đầu vào và đầu ra thống nhất:
+
+\[
+\text{Input}: (B,T_{\text{in}},N,F)
+\]
+
+\[
+\text{Output}: (B,T_{\text{out}},N,1)
+\]
+
+Trong đó:
+\begin{itemize}
+    \item $B$: kích thước batch.
+    \item $T_{\text{in}}$: số bước lịch sử.
+    \item $T_{\text{out}}$: số bước cần dự báo.
+    \item $N$: số lượng cảm biến.
+    \item $F$: số lượng đặc trưng đầu vào.
+\end{itemize}
+
+Các mô hình đều có thể nhận ma trận kề thông qua tham số tùy chọn trong hàm \texttt{forward}. Đối với GRU và LSTM, ma trận kề không được sử dụng. Đối với STGCN, ma trận kề được sử dụng trong phép tích chập đồ thị.
+
+Thiết kế này giúp tầng huấn luyện chỉ cần làm việc với một giao diện mô hình thống nhất, không cần thay đổi quy trình khi chuyển đổi giữa các kiến trúc.
+
+\subsubsection{Hiện thực GRU và LSTM}
+
+GRU và LSTM được triển khai như các mô hình dự báo chuỗi thời gian, trong đó mỗi cảm biến được xử lý độc lập. Hai mô hình sử dụng cấu hình gồm hai lớp hồi quy, chiều ẩn 64 và dropout 0.2.
+
+Tensor đầu vào ban đầu có kích thước:
+
+\[
+X \in \mathbb{R}^{B \times T \times N \times F}
+\]
+
+Để xử lý từng cảm biến bằng cùng một mô hình hồi quy, hệ thống biến đổi tensor thành:
+
+\[
+X' \in
+\mathbb{R}^{(B\cdot N)\times T\times F}
+\]
+
+Phép biến đổi này gộp hai chiều batch và cảm biến. Mỗi cảm biến được xem như một chuỗi thời gian riêng biệt, nhưng tất cả các chuỗi cùng sử dụng chung bộ tham số của mô hình.
+
+Sau khi đi qua các lớp GRU hoặc LSTM, trạng thái ẩn cuối cùng được sử dụng làm biểu diễn cho chuỗi đầu vào. Biểu diễn này được đưa qua mạng chiếu gồm các thành phần:
+
+\[
+\text{Dropout}
+\rightarrow
+\text{Linear}
+\rightarrow
+\text{ReLU}
+\rightarrow
+\text{Linear}
+\]
+
+Lớp cuối cùng sinh ra 12 giá trị dự báo cho mỗi cảm biến. Kết quả được định dạng lại thành:
+
+\[
+\hat{Y} \in
+\mathbb{R}^{B \times 12 \times N \times 1}
+\]
+
+Hai mô hình không sử dụng ma trận kề. Vì vậy, chúng đóng vai trò baseline để đánh giá khả năng dự báo dựa trên thông tin lịch sử tại từng cảm biến, không khai thác trực tiếp quan hệ không gian giữa các cảm biến.
+
+Việc đưa GRU và LSTM vào benchmark giúp phân biệt hiệu quả của mô hình chuỗi thời gian với mô hình có khả năng khai thác cấu trúc không gian.
+
+\subsubsection{Hiện thực STGCN}
+
+STGCN là mô hình kết hợp xử lý thời gian và cấu trúc đồ thị. Khác với GRU và LSTM, mô hình này khai thác quan hệ giữa các cảm biến thông qua ma trận kề.
+
+Trong hệ thống, STGCN được xây dựng với hai khối tích chập không gian -- thời gian theo cấu trúc Sandwich:
+
+\[
+\text{Temporal GLU}
+\rightarrow
+\text{Spatial Graph Conv}
+\rightarrow
+\text{Temporal GLU}
+\]
+
+Trong đó:
+
+\begin{itemize}
+    \item \textbf{Temporal GLU:} thực hiện tích chập theo chiều thời gian, giúp mô hình học các biến động và phụ thuộc thời gian trong chuỗi tốc độ giao thông.
+    \item \textbf{Spatial Graph Conv:} thực hiện tích chập trên đồ thị, kết hợp thông tin từ các cảm biến có quan hệ không gian.
+    \item \textbf{Khối Temporal GLU cuối:} tiếp tục xử lý biểu diễn sau khi đã kết hợp thông tin không gian.
+\end{itemize}
+
+Phần tích chập đồ thị hỗ trợ hai chế độ là Chebyshev và GCN. Hai chế độ này cung cấp các cách khác nhau để tổng hợp thông tin từ cấu trúc đồ thị.
+
+Trong quá trình hiện thực, hệ thống sử dụng \texttt{LayerNorm} theo chiều kênh. Ma trận kề không được đăng ký trực tiếp vào \texttt{state\_dict} của mô hình mà được truyền vào tại thời điểm gọi \texttt{forward}.
+
+Cách thiết kế này có ý nghĩa trong môi trường học liên bang. Các client có thể sở hữu các tập cảm biến khác nhau, dẫn đến ma trận kề cục bộ có kích thước khác nhau. Việc tách ma trận kề khỏi bộ tham số học được giúp tránh việc xem ma trận kề là một phần trọng số cần tổng hợp giữa các client.
+
+Cụ thể, mô hình có thể nhận:
+\[
+A_{\text{global}}
+\in \mathbb{R}^{207\times207}
+\]
+
+hoặc ma trận kề cục bộ:
+\[
+A_k \in \mathbb{R}^{N_k\times N_k}
+\]
+
+Trong đó $N_k$ là số cảm biến thuộc client $k$.
+
+Nếu không truyền ma trận kề, mô hình sử dụng ma trận kề mặc định hoặc ma trận đơn vị theo cơ chế hiện thực. Điều này cho phép mô hình hoạt động trong các trường hợp cần xử lý đầu vào mà không có ma trận kề được cung cấp trực tiếp.
+
+\subsection{Hiện thực hệ thống học liên bang}
+
+Hệ thống học liên bang được tổ chức theo mô hình Server -- Client. Server quản lý mô hình toàn cục, trong khi mỗi client chịu trách nhiệm huấn luyện trên phần dữ liệu được phân bổ cho mình.
+
+Trong phạm vi benchmark, tất cả năm client đều tham gia vào mỗi vòng giao tiếp. Hệ thống không triển khai cơ chế chọn ngẫu nhiên một tập con client trong mỗi vòng.
+
+Cần phân biệt ba chế độ huấn luyện được sử dụng:
+
+\begin{itemize}
+    \item \textbf{Centralized:} dữ liệu được sử dụng trong một quy trình huấn luyện tập trung.
+    \item \textbf{Local:} mỗi client huấn luyện mô hình độc lập trên dữ liệu cục bộ, không trao đổi tham số với client khác.
+    \item \textbf{Federated:} các client huấn luyện cục bộ và gửi tham số mô hình về server để tổng hợp thành mô hình toàn cục.
+\end{itemize}
+
+\subsubsection{Hiện thực ClientNode}
+
+Module \texttt{ClientNode} đại diện cho một client tham gia quá trình huấn luyện liên bang. Mỗi client được khởi tạo với mô hình, dữ liệu cục bộ và các tham số huấn luyện tương ứng.
+
+Các chức năng chính của client gồm:
+
+\begin{enumerate}
+    \item Nhận bộ trọng số toàn cục thông qua phương thức \texttt{set\_weights}.
+    \item Thực hiện huấn luyện cục bộ bằng thuật toán Adam.
+    \item Tính toán hàm mất mát MSE trên dữ liệu cục bộ.
+    \item Tính số lượng mẫu thực tế được sử dụng trong quá trình huấn luyện.
+    \item Trả trọng số mô hình cục bộ và số lượng mẫu về server.
+\end{enumerate}
+
+Trong mỗi lần huấn luyện, client sử dụng dữ liệu được phân bổ theo kịch bản Non-IID tương ứng. Mô hình được cập nhật thông qua lan truyền ngược và thuật toán tối ưu Adam.
+
+Đối với FedProx, client cần lưu lại bản sao trọng số toàn cục trước khi bắt đầu huấn luyện. Bản sao này được sử dụng để tính toán thành phần điều chuẩn trong hàm mất mát.
+
+Hàm mục tiêu của client $k$ được xác định:
+
+\[
+L_k^{\text{FedProx}} =
+L_k^{\text{MSE}}
++
+\frac{\mu}{2}
+\sum_j
+\left\|
+w_j-w_j^{(t)}
+\right\|_2^2
+\]
+
+Trong đó:
+\begin{itemize}
+    \item $L_k^{\text{MSE}}$ là hàm mất mát dự báo trên dữ liệu của client $k$.
+    \item $w_j$ là tham số hiện tại của mô hình cục bộ.
+    \item $w_j^{(t)}$ là tham số tương ứng của mô hình toàn cục tại vòng $t$.
+    \item $\mu$ là hệ số điều chỉnh mức độ ràng buộc giữa mô hình cục bộ và mô hình toàn cục.
+\end{itemize}
+
+Trong cấu hình hiện tại, hệ số này được đặt:
+
+\[
+\mu = 0.01
+\]
+
+Thành phần điều chuẩn giúp hạn chế mức độ thay đổi của tham số cục bộ so với mô hình toàn cục trong quá trình tối ưu.
+
+\subsubsection{Hiện thực FederatedServer}
+
+Module \texttt{FederatedServer} chịu trách nhiệm quản lý mô hình toàn cục và tổng hợp các bản cập nhật từ client.
+
+Sau khi nhận trọng số cục bộ từ các client, server sử dụng thuật toán Federated Averaging (FedAvg). Trọng số toàn cục tại vòng tiếp theo được tính theo:
+
+\[
+w^{(t+1)} =
+\sum_{k=1}^{K}
+\frac{n_k}{\sum_{j=1}^{K}n_j}
+w_k^{(t+1)}
+\]
+
+Trong đó:
+\begin{itemize}
+    \item $K$ là tổng số client tham gia.
+    \item $n_k$ là số lượng mẫu huấn luyện của client $k$.
+    \item $w_k^{(t+1)}$ là trọng số mô hình sau khi client $k$ hoàn thành huấn luyện cục bộ.
+\end{itemize}
+
+Khác với trung bình cộng đơn giản, FedAvg sử dụng số lượng mẫu làm trọng số tổng hợp. Client có nhiều mẫu hơn sẽ đóng góp tỷ trọng lớn hơn vào mô hình toàn cục.
+
+Trong mã nguồn, server khởi tạo accumulator dựa trên các khóa và kích thước tensor trong \texttt{state\_dict}. Sau đó, các tensor tương ứng được cộng theo tỷ lệ số lượng mẫu.
+
+Việc kiểm tra khóa và kích thước tensor giúp hạn chế lỗi khi tổng hợp các mô hình có cấu trúc không tương thích.
+
+\subsubsection{Hiện thực FederatedTrainer}
+
+Module \texttt{BenchmarkTrainer} mở rộng \texttt{FederatedTrainer} để điều phối các vòng huấn luyện và theo dõi hiệu năng mô hình trên tập validation.
+
+Trong chế độ Federated, mỗi vòng giao tiếp gồm các bước:
+
+\begin{enumerate}
+    \item Server gửi trọng số mô hình toàn cục hiện tại đến toàn bộ năm client.
+    \item Mỗi client cập nhật mô hình và thực hiện ba epoch huấn luyện cục bộ.
+    \item Client gửi trọng số sau huấn luyện và số lượng mẫu được sử dụng về server.
+    \item Server tổng hợp các trọng số cục bộ bằng FedAvg.
+    \item Mô hình toàn cục sau tổng hợp được đánh giá trên tập validation.
+    \item Hệ thống ghi nhận các chỉ số huấn luyện và cập nhật mô hình tốt nhất theo validation MAE.
+\end{enumerate}
+
+Quy trình trên được lặp lại theo số vòng giao tiếp đã cấu hình.
+
+Mô hình có validation MAE tốt nhất được lưu lại trong bộ nhớ và khôi phục trước khi thực hiện suy luận trên tập test. Cách lựa chọn này giúp việc đánh giá cuối cùng sử dụng mô hình đạt hiệu năng validation tốt nhất, thay vì mặc định sử dụng trọng số ở vòng cuối cùng.
+
+\subsubsection{So sánh các chế độ huấn luyện}
+
+Ba chế độ huấn luyện được triển khai trên cùng các kiến trúc mô hình nhằm tạo cơ sở so sánh giữa các cách tổ chức dữ liệu và tối ưu.
+
+\begin{table}[H]
+\centering
+\caption{Sự khác biệt giữa các chế độ huấn luyện.}
+\label{tab:training_modes}
+\begin{tabularx}{\textwidth}{l X X X}
+\toprule
+\textbf{Tiêu chí} & \textbf{Centralized} & \textbf{Local} & \textbf{Federated} \\
+\midrule
+Dữ liệu & Sử dụng tập dữ liệu huấn luyện tập trung & Mỗi client sử dụng dữ liệu riêng & Mỗi client sử dụng dữ liệu riêng \\
+Huấn luyện & Một mô hình chung & Các mô hình độc lập & Các mô hình cục bộ phối hợp \\
+Trao đổi trọng số & Không & Không & Có, thông qua server \\
+Tổng hợp mô hình & Không & Không & FedAvg \\
+Thuật toán tối ưu & Adam & Adam & Adam tại client \\
+Mục tiêu & Đánh giá mô hình khi huấn luyện tập trung & Đánh giá hiệu năng học độc lập & Đánh giá học cộng tác phân tán \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Việc sử dụng cùng kiến trúc mô hình trong ba chế độ giúp giảm ảnh hưởng của sự khác biệt về cấu trúc mạng khi so sánh. Tuy nhiên, kết quả giữa các chế độ vẫn cần được diễn giải cùng với cách phân hoạch dữ liệu, số lượng mẫu và cấu trúc đồ thị được sử dụng trong từng thực nghiệm.
+
+\subsection{Cấu hình và tổ chức thực nghiệm}
+
+\subsubsection{Cấu hình thực nghiệm}
+
+Các tham số thực nghiệm mặc định được lưu trong tệp \texttt{configs/config.yaml}. Việc quản lý tham số tập trung giúp đảm bảo các lần chạy có thể được tái lập và dễ dàng thay đổi cấu hình.
+
+Các tham số chính được sử dụng trong cấu hình hiện tại gồm:
+
+\begin{table}[H]
+\centering
+\caption{Cấu hình thực nghiệm mặc định.}
+\label{tab:experiment_config}
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Tham số} & \textbf{Giá trị} & \textbf{Ý nghĩa} \\
+\midrule
+Random seed & 42 & Seed dùng để hỗ trợ tái lập thực nghiệm. \\
+Device & CUDA nếu khả dụng & Thiết bị thực hiện tính toán. \\
+Batch size & 64 & Số mẫu trong mỗi batch. \\
+Learning rate & 0.001 & Tốc độ học của Adam. \\
+Weight decay & $10^{-4}$ & Hệ số điều chuẩn trọng số. \\
+Hidden dimension & 64 & Số chiều trạng thái ẩn. \\
+Số lớp hồi quy & 2 & Số lớp GRU hoặc LSTM. \\
+Dropout & 0.2 & Tỷ lệ dropout. \\
+Centralized epochs & 50 & Số epoch huấn luyện tập trung. \\
+Federated rounds & 50 & Số vòng giao tiếp liên bang. \\
+Local epochs & 3 & Số epoch huấn luyện tại mỗi client trong một vòng. \\
+FedProx $\mu$ & 0.01 & Hệ số điều chuẩn của FedProx. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Để hỗ trợ tái lập, mỗi thực nghiệm cần sử dụng seed cố định và lưu lại cấu hình tương ứng cùng với log kết quả. Các tham số về mô hình, chế độ huấn luyện, thuật toán liên bang và kịch bản phân hoạch cũng cần được ghi nhận để tránh nhầm lẫn giữa các lần chạy.
+
+\subsubsection{Ma trận thực nghiệm}
+
+Hệ thống tổ chức các thực nghiệm theo ba chế độ huấn luyện và ba kiến trúc mô hình.
+
+Các cấu hình được chia thành:
+
+\begin{itemize}
+    \item \textbf{Centralized:} ba thực nghiệm tương ứng với GRU, LSTM và STGCN.
+    \item \textbf{Local:} hai kịch bản Non-IID, mỗi kịch bản sử dụng ba mô hình.
+    \item \textbf{Federated:} hai thuật toán FedAvg và FedProx, hai kịch bản Non-IID và ba mô hình.
+\end{itemize}
+
+Tổng số cấu hình thực nghiệm được xác định:
+
+\[
+N_{\text{exp}}
+=
+3 + (2 \times 3) + (2 \times 2 \times 3)
+= 21
+\]
+
+\begin{table}[H]
+\centering
+\caption{Số lượng cấu hình thực nghiệm theo chế độ.}
+\label{tab:experiment_matrix}
+\begin{tabularx}{\textwidth}{l c X}
+\toprule
+\textbf{Chế độ} & \textbf{Số lượng} & \textbf{Các yếu tố thay đổi} \\
+\midrule
+Centralized & 3 & GRU, LSTM, STGCN. \\
+Local & 6 & Hai kịch bản Non-IID và ba mô hình. \\
+Federated & 12 & Hai thuật toán, hai kịch bản Non-IID và ba mô hình. \\
+\midrule
+\textbf{Tổng cộng} & \textbf{21} & \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Ma trận thực nghiệm cho phép quan sát hiệu năng của các kiến trúc mô hình trong từng chế độ huấn luyện. Đặc biệt, việc kết hợp Local và Federated giúp đánh giá liệu quá trình tổng hợp tham số có cải thiện hiệu năng so với việc để các client tự huấn luyện độc lập hay không.
+
+\subsubsection{Thực thi thông qua CLI}
+
+Hệ thống cung cấp giao diện dòng lệnh để lựa chọn mô hình, chế độ huấn luyện, thuật toán liên bang và kịch bản dữ liệu.
+
+Một số lệnh thực thi tiêu biểu:
+
+\begin{lstlisting}[language=bash,basicstyle=\ttfamily\small,frame=single]
+python run.py --model STGCN --mode federated --algo FedProx --scenario spatial_skew
+
+python run.py --model GRU --mode local --scenario temporal_shift
+
+python run.py --model LSTM --mode centralized
+\end{lstlisting}
+
+Thông qua CLI, người dùng có thể thay đổi cấu hình thực nghiệm mà không cần chỉnh sửa trực tiếp phần mã nguồn điều phối. Điều này giúp quá trình chạy nhiều cấu hình trở nên nhất quán và thuận tiện hơn.
+
+\subsubsection{Lưu trữ kết quả thực nghiệm}
+
+Sau khi thực hiện 21 cấu hình, hệ thống tạo các tệp log và checkpoint tương ứng trong các thư mục \texttt{logs/} và \texttt{checkpoints/}.
+
+Tệp \texttt{generate\_reports.py} được sử dụng để nạp các log và checkpoint, thực hiện suy luận trên tập test và sinh các báo cáo trong thư mục \texttt{reports/}.
+
+Các loại kết quả được lưu gồm:
+
+\begin{itemize}
+    \item \textbf{JSON log:} lưu thông tin cấu hình, quá trình huấn luyện và các chỉ số được ghi nhận.
+    \item \textbf{PyTorch checkpoint:} lưu trọng số mô hình phục vụ khôi phục và suy luận.
+    \item \textbf{CSV:} lưu kết quả dạng bảng để thuận tiện cho việc tổng hợp và phân tích.
+    \item \textbf{Markdown:} lưu các bảng và nội dung báo cáo thực nghiệm.
+    \item \textbf{Biểu đồ:} trực quan hóa các chỉ số và kết quả so sánh giữa các cấu hình.
+\end{itemize}
+
+Việc lưu cả cấu hình, log và checkpoint giúp tách biệt quá trình huấn luyện với quá trình phân tích kết quả. Nhờ đó, có thể thực hiện lại bước đánh giá hoặc tạo báo cáo mà không nhất thiết phải huấn luyện lại toàn bộ mô hình, miễn là các tệp đầu vào tương ứng còn đầy đủ và tương thích.
+
+\subsection{Hiện thực đánh giá mô hình}
+
+Sau khi hoàn tất huấn luyện, hệ thống đánh giá các mô hình trên tập test. Tất cả các mô hình đều sử dụng chung quy trình đánh giá để đảm bảo tính nhất quán khi so sánh.
+
+\subsubsection{Quy trình đánh giá}
+
+Quy trình đánh giá được thực hiện theo các bước:
+
+\begin{enumerate}
+    \item Nạp checkpoint tương ứng với mô hình tốt nhất được lựa chọn dựa trên validation MAE.
+    \item Đưa dữ liệu test qua mô hình để tạo giá trị dự báo.
+    \item Khử chuẩn hóa giá trị dự báo và nhãn thực tế về đơn vị tốc độ ban đầu.
+    \item Tính các chỉ số sai số tổng thể.
+    \item Tính chỉ số theo từng cảm biến và theo từng chân trời dự báo.
+    \item Tổng hợp kết quả và xuất thành tệp CSV, Markdown và biểu đồ.
+\end{enumerate}
+
+Việc sử dụng tập test độc lập giúp đánh giá khả năng tổng quát hóa của mô hình trên dữ liệu không được sử dụng trong quá trình cập nhật tham số.
+
+\subsubsection{Các chỉ số đánh giá dự báo}
+
+Hệ thống sử dụng ba chỉ số chính là MAE, RMSE và MAPE.
+
+\textbf{Mean Absolute Error (MAE):}
+
+\[
+MAE =
+\frac{1}{M}
+\sum_{i=1}^{M}
+|y_i-\hat{y}_i|
+\]
+
+MAE biểu diễn sai số tuyệt đối trung bình giữa giá trị thực tế và giá trị dự báo. Chỉ số càng thấp thì sai số dự báo trung bình càng nhỏ.
+
+\textbf{Root Mean Squared Error (RMSE):}
+
+\[
+RMSE =
+\sqrt{
+\frac{1}{M}
+\sum_{i=1}^{M}
+(y_i-\hat{y}_i)^2
+}
+\]
+
+RMSE làm tăng mức ảnh hưởng của các sai số lớn do phép bình phương trước khi tính trung bình. Vì vậy, chỉ số này bổ sung thông tin về mức độ xuất hiện của những dự báo sai lệch lớn.
+
+\textbf{Mean Absolute Percentage Error (MAPE):}
+
+\[
+MAPE =
+\frac{100\%}{M}
+\sum_{i=1}^{M}
+\left|
+\frac{y_i-\hat{y}_i}{y_i}
+\right|
+\]
+
+MAPE biểu diễn sai số dưới dạng phần trăm so với giá trị thực tế. Tuy nhiên, chỉ số này không xác định khi giá trị thực tế bằng 0 hoặc không phù hợp với các giá trị không hợp lệ. Do đó, quá trình tính MAPE cần sử dụng mặt nạ hợp lệ để loại bỏ các phần tử không thể tính tỷ lệ.
+
+Với dữ liệu giao thông, quy tắc xác định giá trị hợp lệ cần thống nhất với quy trình xử lý dữ liệu ban đầu. Không nên mặc định mọi giá trị tốc độ bằng 0 đều là dữ liệu thiếu nếu chưa xác minh ý nghĩa của chúng trong bộ dữ liệu và loader được sử dụng.
+
+\subsubsection{Đánh giá theo chân trời dự báo}
+
+Bên cạnh chỉ số tổng thể, hệ thống đánh giá sai số tại các khoảng thời gian dự báo khác nhau. Với dữ liệu được lấy mẫu mỗi 5 phút, các chân trời được xác định:
+
+\begin{itemize}
+    \item 15 phút: bước dự báo thứ 3.
+    \item 30 phút: bước dự báo thứ 6.
+    \item 60 phút: bước dự báo thứ 12.
+    \item Overall: tổng hợp trên toàn bộ 12 bước dự báo.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\caption{Các chân trời đánh giá dự báo.}
+\label{tab:forecast_horizons}
+\begin{tabularx}{\textwidth}{l c X}
+\toprule
+\textbf{Chân trời} & \textbf{Bước dự báo} & \textbf{Ý nghĩa} \\
+\midrule
+15 phút & 3 & Đánh giá khả năng dự báo ngắn hạn. \\
+30 phút & 6 & Đánh giá khả năng dự báo trung hạn. \\
+60 phút & 12 & Đánh giá khả năng dự báo xa hơn trong phạm vi đầu ra. \\
+Overall & 1--12 & Đánh giá tổng thể trên toàn bộ cửa sổ dự báo. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Việc đánh giá theo nhiều chân trời giúp xác định mức độ suy giảm hiệu năng khi khoảng thời gian dự báo tăng lên. Một mô hình có thể đạt kết quả tốt ở các bước gần nhưng sai số tăng ở các bước xa hơn. Do đó, chỉ số Overall cần được xem xét cùng với kết quả tại từng chân trời.
+
+\subsubsection{Đánh giá theo cảm biến và công bằng}
+
+Đối với benchmark phân tán, chỉ số sai số trung bình toàn hệ thống chưa đủ để phản ánh sự khác biệt về hiệu năng giữa các khu vực hoặc client.
+
+Một mô hình có thể đạt MAE tổng thể thấp nhưng vẫn dự báo kém trên một nhóm cảm biến nhất định. Vì vậy, hệ thống bổ sung các chỉ số đánh giá theo từng cảm biến và mức độ chênh lệch hiệu năng.
+
+Gọi $MAE_i$ là MAE của cảm biến $i$.
+
+\textbf{Worst-Node MAE:}
+
+\[
+MAE_{\text{worst}}
+=
+\max_{i\in V} MAE_i
+\]
+
+Chỉ số này thể hiện sai số lớn nhất trong số các cảm biến được đánh giá, giúp phát hiện những vị trí có chất lượng dự báo kém nhất.
+
+\textbf{Worst-Decile MAE:}
+
+Gọi $\mathcal{W}_{10\%}$ là tập 10\% cảm biến có MAE cao nhất. Khi đó:
+
+\[
+MAE_{\text{worst-decile}}
+=
+\frac{1}{|\mathcal{W}_{10\%}|}
+\sum_{i\in\mathcal{W}_{10\%}}MAE_i
+\]
+
+Chỉ số này đo sai số trung bình của nhóm cảm biến có hiệu năng thấp nhất, giúp giảm sự phụ thuộc vào một cảm biến ngoại lệ đơn lẻ.
+
+\textbf{Fairness Gap:}
+
+\[
+FairnessGap =
+\max_{i\in V} MAE_i
+-
+\min_{i\in V} MAE_i
+\]
+
+Fairness Gap biểu diễn khoảng cách giữa cảm biến có sai số cao nhất và cảm biến có sai số thấp nhất. Giá trị càng lớn cho thấy mức độ chênh lệch hiệu năng giữa các cảm biến càng rõ rệt.
+
+Các chỉ số này bổ sung góc nhìn về tính đồng đều của mô hình. Đặc biệt trong môi trường Non-IID, việc chỉ sử dụng MAE hoặc RMSE tổng thể có thể che khuất những client hoặc khu vực có chất lượng dự báo thấp.
+
+Cần phân biệt rõ đơn vị đánh giá: các công thức trên được định nghĩa theo cảm biến giao thông. Nếu báo cáo bổ sung chỉ số theo client, hệ thống cần tổng hợp sai số của các cảm biến thuộc từng client theo cùng một quy tắc và ghi rõ đơn vị được sử dụng.
+
+\subsection{Kiểm thử hệ thống}
+
+\subsubsection{Mục tiêu và chiến lược kiểm thử}
+
+Kiểm thử được thực hiện nhằm xác minh tính đúng đắn của từng thành phần và khả năng phối hợp giữa các mô-đun trong hệ thống.
+
+Do hệ thống gồm nhiều lớp xử lý khác nhau, bộ kiểm thử được chia thành các nhóm tương ứng với cấu trúc mã nguồn. Cách tiếp cận này giúp xác định phạm vi lỗi và hỗ trợ quá trình sửa chữa khi một thành phần không đáp ứng yêu cầu.
+
+Các mục tiêu kiểm thử chính gồm:
+
+\begin{itemize}
+    \item Xác minh dữ liệu được nạp đúng định dạng và không vi phạm các điều kiện đầu vào.
+    \item Xác minh các thuật toán phân hoạch tạo ra dữ liệu Non-IID đúng cấu trúc yêu cầu.
+    \item Xác minh các mô hình tạo đầu ra đúng kích thước và có thể thực hiện lan truyền ngược.
+    \item Xác minh quá trình huấn luyện cục bộ và tổng hợp trọng số trong học liên bang.
+    \item Xác minh các hàm đánh giá trả về chỉ số đúng định dạng.
+    \item Xác minh các thành phần báo cáo có thể xuất dữ liệu và biểu đồ.
+\end{itemize}
+
+\subsubsection{Các nhóm kiểm thử}
+
+\begin{table}[H]
+\centering
+\caption{Các nhóm kiểm thử và nội dung xác minh.}
+\label{tab:test_groups}
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Tệp kiểm thử} & \textbf{Nội dung xác minh} \\
+\midrule
+\texttt{test\_dataset.py} & Kiểm tra shape tensor, tính toàn vẹn dữ liệu và khả năng tạo DataLoader. \\
+\texttt{test\_data\_pipeline.py} & Kiểm tra tích hợp dữ liệu đã xử lý, ma trận kề và tham số chuẩn hóa. \\
+\texttt{test\_partition.py} & Kiểm tra cấu trúc phân hoạch, tính đầy đủ, không trùng lặp và phân phối Non-IID. \\
+\texttt{test\_partition\_example.py} & Kiểm tra việc sinh và xác minh các kịch bản phân hoạch mẫu. \\
+\texttt{test\_models.py} & Kiểm tra forward, backward, kích thước đầu ra và khả năng xử lý đồ thị toàn cục hoặc đồ thị con. \\
+\texttt{test\_fl\_core.py} & Kiểm tra huấn luyện client, FedProx, đồng bộ trọng số và tổng hợp có trọng số. \\
+\texttt{test\_fl\_engine.py} & Kiểm tra điều phối huấn luyện và cơ chế lưu, truy xuất mô hình tốt nhất. \\
+\texttt{test\_post\_process.py} & Kiểm tra chỉ số theo nút, chỉ số công bằng, đa chân trời và khả năng tạo báo cáo. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Các nhóm kiểm thử được thiết kế theo hướng kiểm tra từ thành phần nhỏ đến quy trình phối hợp. Trong đó, kiểm thử dữ liệu và phân hoạch tập trung vào tính toàn vẹn của đầu vào; kiểm thử mô hình và học liên bang tập trung vào tính đúng đắn của phép tính; kiểm thử hậu xử lý tập trung vào tính chính xác và nhất quán của kết quả đánh giá.
+
+\subsubsection{Kiểm thử pipeline dữ liệu}
+
+Nhóm kiểm thử dữ liệu tập trung vào các điều kiện đầu vào mà hệ thống yêu cầu.
+
+Các trường hợp cần xác minh bao gồm:
+
+\begin{enumerate}
+    \item Tensor đầu vào có đúng dạng $(B,12,207,2)$.
+    \item Tensor nhãn có đúng dạng $(B,12,207,1)$.
+    \item Số lượng mẫu đầu vào và nhãn tương ứng.
+    \item Ma trận kề có kích thước $(207,207)$.
+    \item Ma trận kề không chứa NaN hoặc Inf.
+    \item Các tensor được nạp có giá trị hữu hạn theo điều kiện kiểm tra của hệ thống.
+    \item DataLoader có thể tạo batch với kích thước phù hợp.
+\end{enumerate}
+
+Nhóm kiểm thử này giúp đảm bảo các thành phần mô hình nhận được dữ liệu đúng định dạng trước khi bắt đầu huấn luyện.
+
+\subsubsection{Kiểm thử thuật toán phân hoạch}
+
+Đây là nhóm kiểm thử đã được thực thi trong môi trường hiện tại. Nội dung kiểm tra tập trung vào hai kịch bản Spatial Skew và Temporal Shift.
+
+Đối với Spatial Skew, các điều kiện kiểm thử gồm:
+
+\begin{itemize}
+    \item Tổng số cảm biến sau phân hoạch bằng 207.
+    \item Mỗi cảm biến chỉ thuộc một client.
+    \item Không có cảm biến bị bỏ sót.
+    \item Không có cảm biến bị phân bổ trùng lặp.
+    \item Kích thước các tập cảm biến tương thích với thông tin phân hoạch và ma trận kề cục bộ.
+\end{itemize}
+
+Đối với Temporal Shift, các điều kiện kiểm thử gồm:
+
+\begin{itemize}
+    \item Tổng số mẫu sau phân hoạch bằng 23.974.
+    \item Mỗi mẫu chỉ được gán cho một client.
+    \item Không có mẫu bị bỏ sót hoặc trùng lặp.
+    \item Số lượng mẫu giữa các client phù hợp với kết quả phân bổ.
+    \item Tỷ lệ mẫu cao điểm và ngoài cao điểm có sự khác biệt giữa các client.
+\end{itemize}
+
+Ngoài việc kiểm tra tính toàn vẹn, các test còn xác minh rằng các phân hoạch tạo ra sự khác biệt phân phối theo mục tiêu thiết kế. Đây là điều kiện quan trọng để đảm bảo các kịch bản Non-IID không chỉ khác nhau về tên gọi mà thực sự có sự khác biệt trong dữ liệu cục bộ.
+
+\subsubsection{Kiểm thử mô hình dự báo}
+
+Nhóm kiểm thử mô hình xác minh khả năng thực hiện tính toán của GRU, LSTM và STGCN.
+
+Các trường hợp kiểm thử chính gồm:
+
+\begin{enumerate}
+    \item Truyền tensor đầu vào có kích thước hợp lệ qua mô hình.
+    \item Kiểm tra kích thước đầu ra bằng $(B,12,207,1)$ trong trường hợp sử dụng đồ thị toàn cục.
+    \item Thực hiện phép tính loss và lan truyền ngược.
+    \item Kiểm tra gradient được tạo cho các tham số có tham gia huấn luyện.
+    \item Kiểm tra STGCN có thể xử lý ma trận kề toàn cục và ma trận kề có kích thước khác nhau.
+    \item Kiểm tra mô hình có thể được sử dụng trong quy trình huấn luyện liên bang.
+\end{enumerate}
+
+Đối với STGCN, khả năng xử lý đồ thị con là một yêu cầu quan trọng vì số lượng cảm biến giữa các client Spatial Skew không đồng đều. Việc kiểm thử kích thước đồ thị giúp phát hiện những lỗi liên quan đến phép nhân ma trận, phép tích chập đồ thị và sự không tương thích giữa tensor đặc trưng với ma trận kề.
+
+\subsubsection{Kiểm thử hệ thống học liên bang}
+
+Nhóm kiểm thử học liên bang tập trung vào quá trình đồng bộ và tổng hợp trọng số.
+
+Đối với FedAvg, hệ thống được kiểm tra bằng cách tạo các bộ trọng số mẫu và số lượng mẫu tương ứng cho từng client. Kết quả tổng hợp từ server được đối chiếu với công thức:
+
+\[
+w_{\text{expected}}
+=
+\sum_{k=1}^{K}
+\frac{n_k}{\sum_j n_j}w_k
+\]
+
+Kết quả được xem là phù hợp nếu sai số giữa giá trị thực tế và giá trị kỳ vọng nằm trong ngưỡng sai số số học cho phép:
+
+\[
+\epsilon \leq 10^{-5}
+\]
+
+Ngoài ra, các trường hợp kiểm thử khác bao gồm:
+
+\begin{itemize}
+    \item Client nhận đúng trọng số toàn cục trước khi huấn luyện.
+    \item Client trả về trọng số có cấu trúc tương thích với mô hình.
+    \item Số lượng mẫu trả về đúng với số lượng mẫu được sử dụng.
+    \item FedProx tính được thành phần điều chuẩn dựa trên trọng số toàn cục ban đầu.
+    \item Server có thể tổng hợp trọng số từ các client.
+    \item Trainer có thể theo dõi validation MAE và truy xuất mô hình tốt nhất.
+\end{itemize}
+
+Các kiểm thử này giúp xác minh logic trao đổi và tổng hợp tham số ở cấp độ mô-đun. Chúng không thay thế cho việc đánh giá hiệu năng thực nghiệm của FedAvg hoặc FedProx trên toàn bộ dữ liệu.
+
+\subsubsection{Kiểm thử đánh giá và hậu xử lý}
+
+Nhóm kiểm thử hậu xử lý tập trung vào tính nhất quán của các chỉ số và tệp báo cáo.
+
+Các trường hợp kiểm thử gồm:
+
+\begin{enumerate}
+    \item Kiểm tra kết quả khử chuẩn hóa bằng các tham số mean và standard deviation đã lưu.
+    \item Kiểm tra các hàm MAE, RMSE và MAPE trên dữ liệu mẫu có kết quả kỳ vọng.
+    \item Kiểm tra việc xử lý các phần tử không hợp lệ khi tính MAPE.
+    \item Kiểm tra kết quả đánh giá tại các chân trời 15, 30 và 60 phút.
+    \item Kiểm tra chỉ số Overall trên toàn bộ 12 bước dự báo.
+    \item Kiểm tra Worst-Node MAE, Worst-Decile MAE và Fairness Gap.
+    \item Kiểm tra các tệp CSV, Markdown và biểu đồ được tạo thành công.
+\end{enumerate}
+
+Đối với các chỉ số công bằng, kiểm thử cần đảm bảo các quan hệ cơ bản. Ví dụ, Worst-Node MAE không được nhỏ hơn MAE của bất kỳ cảm biến nào; Fairness Gap không âm; Worst-Decile MAE phải được tính từ nhóm cảm biến có sai số lớn nhất theo đúng quy tắc sắp xếp.
+
+\subsubsection{Kết quả kiểm thử hiện tại}
+
+Trong môi trường kiểm thử hiện tại, nhóm kiểm thử phân hoạch được thực thi bằng lệnh:
+
+\begin{lstlisting}[language=bash,basicstyle=\ttfamily\small,frame=single]
+$env:PYTHONPATH="."; python -m pytest tests/test_partition.py tests/test_partition_example.py -q
+\end{lstlisting}
+
+Kết quả thu được:
+
+\begin{center}
+\textbf{13 test passed trong 1.73 giây.}
+\end{center}
+
+Kết quả này xác nhận các kiểm thử được thực thi đã vượt qua, bao gồm các nội dung liên quan đến cấu trúc phân hoạch, tính đầy đủ, không trùng lặp của cảm biến và mẫu dữ liệu, sự khác biệt phân phối giữa các client và tính tương thích của ma trận kề.
+
+Tuy nhiên, bộ kiểm thử toàn bộ chưa thể được thực thi trong môi trường hiện tại do thiếu hai thư viện runtime là \texttt{torch} và \texttt{matplotlib}. Vì vậy, các nhóm kiểm thử liên quan đến mô hình học sâu, học liên bang, tính toán metric và trực quan hóa chưa có kết quả thực thi được xác nhận trong lần kiểm tra này.
+
+Bên cạnh kết quả kiểm thử tự động, hệ thống hiện có 21 tệp log và 21 checkpoint tương ứng với ma trận thực nghiệm đã thiết kế. Các tệp này cho thấy những luồng huấn luyện tương ứng đã được thực hiện trong môi trường có đầy đủ các thư viện phụ thuộc. Tuy nhiên, sự tồn tại của log và checkpoint không thay thế cho việc chạy lại toàn bộ bộ kiểm thử tự động trong môi trường hoàn chỉnh.
+
+\begin{table}[H]
+\centering
+\caption{Tổng hợp trạng thái kiểm thử.}
+\label{tab:test_status}
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Nhóm kiểm thử} & \textbf{Trạng thái} & \textbf{Ghi chú} \\
+\midrule
+Phân hoạch dữ liệu & Đã thực thi & 13 test passed trong 1.73 giây. \\
+Pipeline dữ liệu & Chưa xác nhận đầy đủ & Cần thực thi trong môi trường có đầy đủ thư viện. \\
+Mô hình dự báo & Chưa xác nhận đầy đủ & Thiếu PyTorch trong môi trường kiểm thử hiện tại. \\
+Học liên bang & Chưa xác nhận đầy đủ & Cần chạy các test liên quan đến client, server và trainer. \\
+Đánh giá và hậu xử lý & Chưa xác nhận đầy đủ & Cần môi trường có PyTorch và Matplotlib. \\
+Báo cáo và trực quan hóa & Chưa xác nhận đầy đủ & Cần kiểm tra khả năng tạo tệp đầu ra trong môi trường hoàn chỉnh. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Như vậy, kết quả hiện tại mới xác nhận đầy đủ nhóm kiểm thử phân hoạch. Các nhóm kiểm thử còn lại cần được thực thi bổ sung trước khi có thể kết luận toàn bộ hệ thống đáp ứng các yêu cầu kiểm thử.
+
+\subsection{Nhận xét về hiện thực và giới hạn}
+
+Qua quá trình hiện thực, hệ thống đã hình thành các thành phần chính cần thiết cho một benchmark dự báo giao thông phân tán: pipeline dữ liệu, các mô hình dự báo, cơ chế phân hoạch Non-IID, ba chế độ huấn luyện và hệ thống đánh giá.
+
+Một số điểm đáng chú ý trong thiết kế hiện thực gồm:
+
+\begin{itemize}
+    \item \textbf{Tính mô-đun:} các thành phần dữ liệu, mô hình, huấn luyện và đánh giá được tách biệt, giúp thuận tiện trong việc kiểm thử và mở rộng.
+    \item \textbf{Tính thống nhất:} các mô hình sử dụng chung giao diện đầu vào và đầu ra, trong khi các chế độ huấn luyện sử dụng chung quy trình đánh giá.
+    \item \textbf{Khả năng tạo Non-IID:} hệ thống hiện thực hai kịch bản Spatial Skew và Temporal Shift, cho phép khảo sát các dạng khác biệt về cấu trúc không gian và phân phối thời gian.
+    \item \textbf{Khả năng tái lập:} cấu hình YAML, seed và các tệp log hỗ trợ ghi nhận điều kiện của từng thực nghiệm.
+    \item \textbf{Khả năng phân tích:} hệ thống không chỉ tính sai số tổng thể mà còn hỗ trợ đánh giá theo chân trời dự báo và mức độ chênh lệch hiệu năng giữa các cảm biến.
+\end{itemize}
+
+Tuy nhiên, hệ thống hiện tại vẫn có một số giới hạn cần được xem xét khi diễn giải kết quả.
+
+Thứ nhất, hệ thống sử dụng METR-LA với 207 cảm biến, do đó kết quả thực nghiệm chưa thể đại diện cho mọi loại mạng giao thông hoặc điều kiện đô thị khác nhau.
+
+Thứ hai, các kịch bản Non-IID hiện tập trung vào Spatial Skew và Temporal Shift. Các dạng phân phối khác như Feature Skew, Quantity Skew độc lập hoặc Concept Drift chưa nằm trong phạm vi hiện thực hiện tại.
+
+Thứ ba, hệ thống sử dụng FedAvg và FedProx với toàn bộ năm client tham gia trong mỗi vòng giao tiếp. Các cơ chế chọn client, nén thông điệp, cá nhân hóa mô hình và tối ưu giao tiếp chưa được triển khai.
+
+Thứ tư, việc chỉ trao đổi trọng số mô hình và số lượng mẫu thay vì dữ liệu thô giúp mô phỏng cơ chế học liên bang, nhưng không đồng nghĩa với việc hệ thống đã có bảo đảm quyền riêng tư theo nghĩa hình thức. Các cơ chế như Differential Privacy hoặc Secure Aggregation chưa được triển khai.
+
+Cuối cùng, do môi trường kiểm thử hiện tại thiếu PyTorch và Matplotlib, bộ kiểm thử toàn bộ chưa được xác minh. Đây là công việc cần hoàn thành trước khi sử dụng kết quả kiểm thử làm bằng chứng nghiệm thu cuối cùng.
+
 \subsection{Kết chương}
+
+Chương 6 đã trình bày quá trình hiện thực hệ thống Traffic FL Benchmark, bao gồm tổ chức mã nguồn, pipeline dữ liệu, các mô hình GRU, LSTM và STGCN, cơ chế học liên bang FedAvg/FedProx, cấu hình thực nghiệm và quy trình đánh giá.
+
+Hệ thống đã hiện thực hai kịch bản phân hoạch Non-IID là Spatial Skew và Temporal Shift. Các phân hoạch được kiểm tra về tính đầy đủ, không trùng lặp và sự khác biệt phân phối giữa các client. Kết quả kiểm thử hiện tại ghi nhận 13 kiểm thử phân hoạch thành công. Bên cạnh đó, hệ thống có 21 tệp log và 21 checkpoint tương ứng với ma trận thực nghiệm đã thiết kế.
+
+Mặc dù vậy, các nhóm kiểm thử liên quan đến mô hình, học liên bang và hậu xử lý vẫn cần được chạy bổ sung trong môi trường có đầy đủ thư viện phụ thuộc. Việc hoàn thiện kiểm thử sẽ giúp xác nhận tính đúng đắn của toàn bộ quy trình từ nạp dữ liệu, huấn luyện đến đánh giá.
+
+Nhìn chung, chương này đã mô tả cách chuyển các thiết kế của hệ thống thành các thành phần mã nguồn cụ thể, đồng thời xác định trạng thái kiểm thử và những giới hạn hiện tại. Đây là cơ sở để trình bày, phân tích kết quả thực nghiệm và đánh giá hiệu quả của các mô hình trong những kịch bản dữ liệu Non-IID ở chương tiếp theo.
