@@ -62,5 +62,4 @@ splits/*
 *.run.xml
 *.synctex.gz
 *.toc
-
-main.pdf
+*.pdf
