@@ -1,9 +1,9 @@
 \section{Kiến thức và công nghệ nền tảng}
 
 \subsection{Bài toán dự báo giao thông không gian - thời gian}
-Dự báo giao thông không gian -- thời gian (Spatio-Temporal Traffic Forecasting) là bài toán ước lượng trạng thái lưu thông tương lai của một mạng lưới đường bộ dựa trên chuỗi quan sát lịch sử từ hệ thống cảm biến. Dữ liệu giao thông mang đồng thời hai cấu trúc phụ thuộc chặt chẽ: \textit{phụ thuộc thời gian} (tính chu kỳ ngày/đêm, giờ cao điểm) và \textit{phụ thuộc không gian} (sự lan truyền dòng xe và ùn tắc dọc theo cấu trúc tô-pô của mạng đường).
+Dự báo giao thông không gian -- thời gian (Spatio-Temporal Traffic Forecasting) là bài toán ước lượng trạng thái lưu thông tương lai của một mạng lưới đường bộ dựa trên chuỗi quan sát lịch sử từ hệ thống cảm biến phân bố theo không gian. Khác với chuỗi thời gian độc lập một chiều, dữ liệu giao thông mang đồng thời hai cấu trúc phụ thuộc chặt chẽ: \textit{phụ thuộc thời gian} (tính chu kỳ ngày/đêm, giờ cao điểm sáng/chiều, quán tính vận tốc ngắn hạn) và \textit{phụ thuộc không gian} (sự lan truyền dòng xe và sóng ùn tắc ngược chiều dọc theo cấu trúc tô-pô của mạng đường bộ).
 
-Về mặt hình thức, mạng lưới cảm biến giao thông được mô hình hóa thành đồ thị có trọng số $G = (V, E, A)$, trong đó $V$ là tập hợp $|V| = N$ trạm cảm biến ($N = 207$ đối với METR-LA), $E$ là tập các cạnh kết nối giữa các cặp cảm biến và $A \in \mathbb{R}^{N \times N}$ là ma trận kề. Theo chuẩn mực của DCRNN \cite{li2018dcrnn_traffic}, trọng số cạnh được xác định thông qua hàm nhân Gaussian ngưỡng khoảng cách mạng đường bộ:
+Về mặt hình thức, mạng lưới cảm biến giao thông được mô hình hóa thành một đồ thị có trọng số $G = (V, E, A)$, trong đó $V$ là tập hợp $|V| = N$ trạm cảm biến ($N = 207$ đối với METR-LA), $E$ là tập các cạnh kết nối giữa các cặp cảm biến và $A \in \mathbb{R}^{N \times N}$ là ma trận kề biểu diễn mức độ liên kết địa lý. Theo chuẩn mực của DCRNN \cite{li2018dcrnn_traffic}, trọng số cạnh được xác định thông qua hàm nhân Gaussian ngưỡng khoảng cách mạng đường bộ:
 \begin{equation}
     A_{ij} =
     \begin{cases}
@@ -11,36 +11,43 @@ Về mặt hình thức, mạng lưới cảm biến giao thông được mô h�
         0, & \text{ngược lại}
     \end{cases}
 \end{equation}
-với $d_{ij}$ là khoảng cách giữa cảm biến $i$ và $j$, $\sigma$ là độ lệch chuẩn của các khoảng cách, và $\kappa, \epsilon$ là các ngưỡng lọc cạnh yếu.
+với $d_{ij}$ là khoảng cách dọc theo mạng lưới đường bộ từ cảm biến $i$ đến $j$, $\sigma$ là độ lệch chuẩn của các khoảng cách, và $\kappa, \epsilon$ là các ngưỡng cắt nhằm giữ ma trận kề thưa và loại bỏ các liên kết quá xa. Vì khoảng cách thực tế trên đường cao tốc có tính có hướng, trong quá trình chuẩn hóa đồ thị phục vụ tích chập phổ và phân cụm không gian, ma trận kề được đối xứng hóa theo quy tắc $A_{\text{sym}} = \max(A, A^\top)$ kèm giá trị đường chéo đơn vị ($A_{ii} = 1$).
 
-Tại mỗi lát cắt mẫu, chuỗi dữ liệu đầu vào trong $T_{\text{in}} = 12$ bước quá khứ được tổ chức thành Tensor 4 chiều $X \in \mathbb{R}^{B \times T_{\text{in}} \times N \times F}$ ($B$ là kích thước batch, $F = 2$ đặc trưng gồm vận tốc phương tiện $d_0$ và chỉ số thời gian trong ngày $d_1 \in [0, 1]$). Bài toán đặt ra là học hàm ánh xạ $f_\theta$ nhằm dự báo trạng thái vận tốc trong $T_{\text{out}} = 12$ bước tương lai:
+Từ ma trận kề đối xứng $A$ và ma trận bậc đường chéo $D$ với $D_{ii} = \sum_{j=1}^N A_{ij}$, ma trận Laplacian chuẩn hóa đối xứng được định nghĩa là:
+\begin{equation}
+    L_{\text{sym}} = I_N - D^{-1/2} A D^{-1/2} = U \Lambda U^\top
+\end{equation}
+trong đó $U \in \mathbb{R}^{N \times N}$ là ma trận trực giao gồm các vector riêng và $\Lambda = \text{diag}(\lambda_0, \dots, \lambda_{N-1})$ là ma trận đường chéo chứa các trị riêng thực nằm trong đoạn $[0, 2]$. Để phục vụ phép xấp xỉ đa thức Chebyshev trên miền $[-1, 1]$, Laplacian được tái tỷ lệ thành $\tilde{L} = \frac{2}{\lambda_{\max}} L_{\text{sym}} - I_N$; với chuẩn hóa phổ $\lambda_{\max} = 2$, biểu thức rút gọn thành $\tilde{L} = -D^{-1/2} A D^{-1/2}$.
+
+Tại mỗi lát cắt thời gian trượt, chuỗi dữ liệu đầu vào trong $T_{\text{in}} = 12$ bước quá khứ được tổ chức thành Tensor 4 chiều $X \in \mathbb{R}^{B \times T_{\text{in}} \times N \times F}$ ($B$ là kích thước batch, $F = 2$ đặc trưng gồm vận tốc phương tiện đã chuẩn hóa $d_0$ và chỉ số thời gian trong ngày $d_1 \in [0, 1]$). Bài toán đặt ra là học hàm ánh xạ tham số $f_\theta$ nhằm dự báo trạng thái vận tốc trong $T_{\text{out}} = 12$ bước tương lai:
 \begin{equation}
     \hat{Y} = f_\theta(X; A) \in \mathbb{R}^{B \times T_{\text{out}} \times N \times 1}
 \end{equation}
-Với chu kỳ lấy mẫu $5$ phút, mô hình sử dụng lịch sử $60$ phút gần nhất để dự báo diễn biến giao thông trong $60$ phút kế tiếp.
+Với chu kỳ tổng hợp dữ liệu $5$ phút, mô hình sử dụng lịch sử $12 \times 5 = 60$ phút gần nhất để dự báo diễn biến vận tốc giao thông trong $60$ phút kế tiếp trên toàn mạng lưới.
 
 \subsection{Các mô hình học sâu nền tảng}
 
 \subsubsection{Mô hình chuỗi thời gian thuần túy (LSTM và GRU)}
-Các mạng nơ-ron hồi quy có cổng là kiến trúc nền tảng để xử lý dữ liệu chuỗi mà không sử dụng ma trận kề $A$ (\textit{spatial-agnostic}). Trong đề tài, cả $N$ cảm biến được duỗi độc lập theo trục batch thành $(B \cdot N, T_{\text{in}}, F)$ và chia sẻ chung trọng số hồi quy.
+Các mạng nơ-ron hồi quy có cổng là kiến trúc nền tảng xử lý dữ liệu tuần tự mà không sử dụng ma trận kề $A$ (\textit{spatial-agnostic}). Trong hiện thực thống nhất của đề tài, tensor đầu vào $X \in \mathbb{R}^{B \times T_{\text{in}} \times N \times F}$ được hoán vị và duỗi độc lập theo trục batch thành $(B \cdot N, T_{\text{in}}, F)$ để toàn bộ $N$ cảm biến chia sẻ chung một bộ trọng số mạng hồi quy. Sau khi đi qua $2$ lớp hồi quy xếp chồng, trạng thái ẩn tại bước cuối cùng $h_{T_{\text{in}}} \in \mathbb{R}^{B \cdot N \times H}$ ($H = 64$) được đưa qua đầu dự báo MLP hai tầng (\texttt{Dropout} $\rightarrow$ \texttt{Linear(64, 64)} $\rightarrow$ \texttt{ReLU} $\rightarrow$ \texttt{Linear(64, 12)}) và tái định hình về kích thước chuẩn $(B, T_{\text{out}}, N, 1)$.
 
-\textbf{LSTM (Long Short-Term Memory)} \cite{hochreiter1997lstm} khắc phục hiện tượng triệt tiêu gradient của RNN truyền thống bằng cách duy trì đồng thời trạng thái ẩn $h_t$ và trạng thái ô nhớ $C_t$ thông qua ba cổng điều khiển (cổng quên $f_t$, cổng vào $i_t$, cổng ra $o_t$):
+\textbf{LSTM (Long Short-Term Memory)} \cite{hochreiter1997lstm} khắc phục hiện tượng triệt tiêu gradient của RNN truyền thống bằng cách duy trì đồng thời trạng thái ẩn ngắn hạn $h_t$ và trạng thái ô nhớ dài hạn $C_t$ thông qua ba cổng điều khiển (cổng quên $f_t$, cổng vào $i_t$, cổng ra $o_t$):
 \begin{align}
     f_t &= \sigma_g(W_f x_t + U_f h_{t-1} + b_f), \quad i_t = \sigma_g(W_i x_t + U_i h_{t-1} + b_i) \\
     C_t &= f_t \odot C_{t-1} + i_t \odot \tanh(W_c x_t + U_c h_{t-1} + b_c) \\
     h_t &= o_t \odot \tanh(C_t), \quad \text{với } o_t = \sigma_g(W_o x_t + U_o h_{t-1} + b_o)
 \end{align}
+trong đó $\sigma_g(\cdot)$ là hàm kích hoạt sigmoid và $\odot$ ký hiệu phép nhân từng phần tử (Hadamard).
 
-\textbf{GRU (Gated Recurrent Unit)} \cite{cho2014gru} tinh giản kiến trúc LSTM bằng cách gộp trạng thái ô nhớ vào trạng thái ẩn và chỉ dùng hai cổng (cổng đặt lại $r_t$ và cổng cập nhật $z_t$):
+\textbf{GRU (Gated Recurrent Unit)} \cite{cho2014gru} tinh giản kiến trúc LSTM bằng cách hợp nhất trạng thái ô nhớ vào trạng thái ẩn và chỉ dùng hai cổng (cổng cập nhật $z_t$ và cổng đặt lại $r_t$), giúp giảm khoảng $25\%$ số lượng tham số hồi quy:
 \begin{align}
     z_t &= \sigma_g(W_z x_t + U_z h_{t-1} + b_z), \quad r_t = \sigma_g(W_r x_t + U_r h_{t-1} + b_r) \\
     \tilde{h}_t &= \tanh(W_h x_t + U_h (r_t \odot h_{t-1}) + b_h) \\
     h_t &= (1 - z_t) \odot h_{t-1} + z_t \odot \tilde{h}_t
 \end{align}
-Do không phụ thuộc vào ma trận kề $A$, cặp mô hình LSTM và GRU đóng vai trò đối chứng quan trọng giúp tách biệt ảnh hưởng của \textit{lệch phân phối tốc độ} ra khỏi \textit{lệch cấu trúc đồ thị}.
+Do không phụ thuộc vào ma trận kề $A$, cặp mô hình LSTM và GRU đóng vai trò đối chứng thiết yếu giúp tách biệt tác động của \textit{lệch phân phối tốc độ} ra khỏi \textit{lệch cấu trúc đồ thị} khi chuyển sang môi trường học phân tán.
 
 \subsubsection{Mạng tích chập đồ thị không gian - thời gian (STGCN)}
-Khác với các mô hình hồi quy tuần tự, \textbf{STGCN} \cite{yu2018stgcn} khai thác đồng thời cả hai chiều không gian và thời gian thông qua chuỗi các khối tích chập dạng \textit{Sandwich} (ST-Conv Block) được minh họa ở Hình~\ref{fig:stgcn_sandwich}.
+Khác với các mô hình hồi quy tuần tự xử lý từng bước, \textbf{STGCN} \cite{yu2018stgcn} khai thác đồng thời cả hai chiều không gian và thời gian thông qua chuỗi các khối tích chập dạng \textit{Sandwich} (ST-Conv Block) như minh họa ở Hình~\ref{fig:stgcn_sandwich}.
 
 \begin{figure}[htbp]
     \centering
@@ -70,67 +77,181 @@ Khác với các mô hình hồi quy tuần tự, \textbf{STGCN} \cite{yu2018stg
     \label{fig:stgcn_sandwich}
 \end{figure}
 
-Ở chiều thời gian, mỗi lớp \textit{Temporal Gated Conv (GLU)} sử dụng tích chập 2D với kernel $(K_t, 1)$ trượt độc lập trên từng cảm biến và tách đôi số kênh thành $(P, Q)$ để thực hiện cơ chế cổng: $\Gamma(X) = P \odot \sigma(Q)$. Ở chiều không gian, phép tích chập đồ thị phổ được xấp xỉ hiệu quả bằng đa thức Chebyshev bậc $K_s$ \cite{defferrard2016chebnet} trên ma trận Laplacian chuẩn hóa $\tilde{L} = \frac{2}{\lambda_{\max}} L_{\text{sym}} - I_N$:
+Ở chiều thời gian, mỗi lớp \textit{Temporal Gated Conv (GLU)} sử dụng tích chập 2D với kernel $(K_t, 1)$ ($K_t = 3$, không padding) trượt độc lập dọc trục thời gian của từng cảm biến và tách đôi số kênh đầu ra thành $(P, Q)$ để thực hiện cơ chế cổng có kết nối dư (\textit{residual}): $\Gamma(X) = P \odot \sigma_g(Q) + X_{\text{res}}$, trong đó nhánh $X_{\text{res}}$ được cắt $K_t - 1$ bước đầu để căn chỉnh độ dài chuỗi thời gian. Ở chiều không gian, phép tích chập đồ thị phổ được xấp xỉ cục bộ bằng đa thức Chebyshev bậc $K_s = 3$ \cite{defferrard2016chebnet} trên Laplacian tái tỷ lệ $\tilde{L}$:
 \begin{equation}
     g_\theta \star_G x \approx \sum_{k=0}^{K_s - 1} \Theta_k T_k(\tilde{L}) x
 \end{equation}
-trong đó $T_0(\tilde{L}) = I_N$, $T_1(\tilde{L}) = \tilde{L}$, và $T_k(\tilde{L}) = 2\tilde{L}T_{k-1}(\tilde{L}) - T_{k-2}(\tilde{L})$.
+trong đó $T_0(\tilde{L}) = I_N$, $T_1(\tilde{L}) = \tilde{L}$, và hệ thức truy hồi $T_k(\tilde{L}) = 2\tilde{L}T_{k-1}(\tilde{L}) - T_{k-2}(\tilde{L})$ giúp tổng hợp thông tin từ vùng lân cận $(K_s - 1)$-hop mà không cần phân rã trị riêng toàn ma trận tại mỗi bước forward. Trong cấu hình chuẩn của đồ án, mô hình gồm $2$ khối ST-Conv liên tiếp với số kênh trung gian không gian là $32$ và số kênh ẩn đầu ra $64$; sau khi đi qua $4$ lớp tích chập thời gian với $K_t = 3$, độ dài chuỗi $T_{\text{in}} = 12$ rút gọn còn $t_{\text{rem}} = 12 - 2 \times 2 \times (3 - 1) = 4$ bước, tiếp tục được nén về $1$ bước tại khối đầu ra (\textit{Output Block}) rồi chiếu qua tích chập $1 \times 1$ sang $12$ chân trời dự báo.
 
-Một thiết kế kỹ thuật quan trọng trong hiện thực của nhóm là sử dụng \texttt{LayerNorm(C)} theo trục kênh (thay vì khóa cứng kích thước $(N, C)$) và truyền ma trận kề $A$ động tại thời điểm \texttt{forward} mà không đăng ký làm buffer trong \texttt{state\_dict}. Nhờ đó, kích thước bộ tham số của STGCN hoàn toàn bất biến với số lượng nút $N_k$, cho phép Server tổng hợp trọng số mượt mà khi các Client huấn luyện trên các đồ thị con có số lượng cảm biến khác nhau.
+Một thiết kế kỹ thuật then chốt trong hiện thực của nhóm là sử dụng \texttt{LayerNorm(C)} chỉ chuẩn hóa trên trục kênh $C$ (thay vì chuẩn hóa theo cặp $(N, C)$) và truyền ma trận kề $A$ động tại thời điểm \texttt{forward} mà không đăng ký làm buffer trong \texttt{state\_dict}. Nhờ phép chiếu \texttt{Conv2d} kích thước $(1, 1)$ và chuẩn hóa theo kênh đều độc lập với số lượng nút $N$, kích thước bộ tham số của STGCN hoàn toàn bất biến theo $N_k$, cho phép Server tổng hợp trọng số mượt mà ngay cả khi các Client sở hữu đồ thị con có số lượng cảm biến chênh lệch lớn.
+
+\subsubsection{So sánh tổng hợp các kiến trúc nền tảng}
+Bảng~\ref{tab:model_architecture_comparison} tóm tắt sự khác biệt về cấu trúc, quy mô tham số thực tế (với \texttt{hidden\_dim=64}, \texttt{num\_layers=2}) và tính chất nhạy cảm với dữ liệu Non-IID giữa ba mô hình đối chứng trong bộ Benchmark.
+
+\begin{table}[htbp]
+    \centering
+    \caption{So sánh ba kiến trúc mô hình nền tảng trong hệ thống Benchmark.}
+    \label{tab:model_architecture_comparison}
+    \resizebox{\textwidth}{!}{%
+    \begin{tabular}{lccccc}
+        \toprule
+        \textbf{Mô hình} & \textbf{Số tham số} & \textbf{Dung lượng (FP32)} & \textbf{Khai thác không gian} & \textbf{Cơ chế thời gian} & \textbf{Nhạy cảm Graph Shift} \\
+        \midrule
+        GRU   & $42.956$ & $\approx 168\text{ KB}$ & Không (Spatial-agnostic) & Hồi quy 2 cổng & Thấp (chỉ lệch phân phối tốc độ) \\
+        LSTM  & $55.628$ & $\approx 217\text{ KB}$ & Không (Spatial-agnostic) & Hồi quy 3 cổng + Cell & Thấp (chỉ lệch phân phối tốc độ) \\
+        STGCN & $84.300$ & $\approx 329\text{ KB}$ & Có (Chebyshev $K_s=3$) & Tích chập 1D GLU & Cao (ảnh hưởng cắt đồ thị biên) \\
+        \bottomrule
+    \end{tabular}%
+    }
+\end{table}
 
 \subsection{Học liên bang và tính dị biệt dữ liệu (Non-IID)}
-Trong Học liên bang, $K$ Client cùng cộng tác giải bài toán tối ưu phân tán mà không chia sẻ dữ liệu thô $D_k$:
+Trong Học liên bang, $K$ Client cùng cộng tác tối ưu một mô hình toàn cục chung mà không trao đổi dữ liệu thô $D_k$:
 \begin{equation}
     \min_{w} F(w) = \sum_{k=1}^{K} \frac{n_k}{N} F_k(w), \quad \text{với } N = \sum_{k=1}^{K} n_k
 \end{equation}
-Mỗi vòng giao tiếp (\textit{Communication Round}) $t$ gồm 4 bước: (1) Server phát trọng số toàn cục $w_t$ xuống các Client; (2) mỗi Client $k$ cập nhật cục bộ qua $E$ epochs; (3) Client gửi trọng số $w_{t+1}^{(k)}$ về Server; (4) Server tổng hợp tạo mô hình $w_{t+1}$.
+trong đó $F_k(w)$ là hàm mất mát thực nghiệm (MSE) trên dữ liệu cục bộ của Client $k$. Chu trình giao tiếp tại mỗi vòng $t$ (Hình~\ref{fig:fl_round_cycle}) lặp lại qua bốn pha đồng bộ giữa Server điều phối và các Client giao thông.
 
-\textbf{FedAvg (Federated Averaging)} \cite{mcmahan2017fedavg} tối ưu trực tiếp hàm mất mát cục bộ $F_k(w)$ (MSE) tại mỗi Client và tổng hợp tại Server bằng trung bình cộng có trọng số $w_{t+1} = \sum_{k=1}^K \frac{n_k}{N} w_{t+1}^{(k)}$. Khi dữ liệu giữa các Client là Non-IID, các cực tiểu cục bộ tách xa nhau khiến trọng số của từng Client bị trôi dạt (\textit{Client Drift}) sau mỗi vòng huấn luyện, làm suy giảm hoặc gây dao động quá trình hội tụ của mô hình toàn cục.
+\begin{figure}[htbp]
+    \centering
+    \resizebox{0.92\textwidth}{!}{%
+    \begin{tikzpicture}[
+        srv/.style={draw, rounded corners=4pt, minimum width=4.6cm, minimum height=1.2cm, align=center, fill=blue!10, font=\small\bfseries},
+        cli/.style={draw, rounded corners=4pt, minimum width=3.5cm, minimum height=1.1cm, align=center, fill=teal!10, font=\small},
+        arr/.style={->, >=stealth, thick}
+    ]
+        \node[srv] (server) at (0, 2.8) {Federated Server\\(Tổng hợp trọng số $w_{t+1}$)};
+        \node[cli] (c1) at (-5.2, 0) {Client 1 ($D_1, A_1$)\\Huấn luyện $E$ epochs};
+        \node[cli] (c2) at (0, 0) {Client 2 ($D_2, A_2$)\\Huấn luyện $E$ epochs};
+        \node[cli] (ck) at (5.2, 0) {Client $K$ ($D_K, A_K$)\\Huấn luyện $E$ epochs};
 
-\textbf{FedProx (Federated Proximal)} \cite{li2020fedprox} khắc phục tình trạng trôi dạt bằng cách bổ sung một số hạng điều chuẩn khoảng cách Euclid (\textit{Proximal Term}) vào hàm mục tiêu cục bộ của Client $k$ tại vòng $t$:
+        \draw[arr, blue!70!black] (-1.8, 2.2) -- node[left, font=\footnotesize, align=right] {(1) Phát $w_t$} (-4.6, 0.55);
+        \draw[arr, blue!70!black] (-0.3, 2.2) -- (-0.3, 0.55);
+        \draw[arr, blue!70!black] (1.8, 2.2) -- node[right, font=\footnotesize, align=left] {(1) Phát $w_t$} (4.6, 0.55);
+
+        \draw[arr, orange!80!black, dashed] (-3.8, 0.55) -- node[below right, font=\footnotesize] {(3) Gửi $w_{t+1}^{(1)}, n_1$} (-1.0, 2.2);
+        \draw[arr, orange!80!black, dashed] (0.3, 0.55) -- (0.3, 2.2);
+        \draw[arr, orange!80!black, dashed] (3.8, 0.55) -- node[below left, font=\footnotesize] {(3) Gửi $w_{t+1}^{(K)}, n_K$} (1.0, 2.2);
+
+        \node[font=\footnotesize\itshape, align=center] at (0, -1.05) {(2) Tối ưu cục bộ: $\min_w F_k(w) + \frac{\mu}{2}\|w - w_t\|_2^2$ (dữ liệu thô $D_k$ không rời Client)};
+        \node[font=\footnotesize\itshape, align=center] at (0, 3.8) {(4) Tổng hợp tại Server: $w_{t+1} \leftarrow \sum_{k=1}^K \frac{n_k}{N} w_{t+1}^{(k)}$};
+    \end{tikzpicture}
+    }
+    \caption{Chu trình bốn pha trong một vòng giao tiếp của Học liên bang.}
+    \label{fig:fl_round_cycle}
+\end{figure}
+
+\textbf{FedAvg (Federated Averaging)} \cite{mcmahan2017fedavg} tối ưu trực tiếp hàm mất mát cục bộ $F_k(w)$ tại mỗi Client trong $E$ epochs rồi tổng hợp bằng trung bình cộng có trọng số theo kích thước mẫu. Khi dữ liệu giữa các Client là Non-IID, các bề mặt mất mát cục bộ bị lệch tâm khiến trọng số từng Client trôi dạt (\textit{Client Drift}) về cực tiểu riêng, làm trọng số sau khi lấy trung bình bị suy giảm hoặc dao động mạnh.
+
+\textbf{FedProx (Federated Proximal)} \cite{li2020fedprox} bổ sung một số hạng điều chuẩn khoảng cách Euclid (\textit{Proximal Term}) vào hàm mục tiêu cục bộ của Client $k$ tại vòng $t$:
 \begin{equation}
     \min_{w} h_k(w; w_t) = F_k(w) + \frac{\mu}{2} \| w - w_t \|_2^2
 \end{equation}
-Trong đó $\mu \ge 0$ điều khiển mức độ ràng buộc. Khi $\mu = 0$, FedProx suy biến về đúng FedAvg; khi $\mu > 0$, số hạng phạt giúp kìm giữ trọng số cục bộ không đi quá xa khỏi thỏa hiệp toàn cục $w_t$, ổn định quá trình hội tụ trên môi trường dữ liệu dị biệt.
+Trong đó $\mu \ge 0$ kiểm soát mức độ ràng buộc. Khi $\mu = 0$, FedProx thu về đúng FedAvg; khi $\mu > 0$, thành phần phạt kéo các bước cập nhật cục bộ không đi quá xa khỏi tâm toàn cục $w_t$. Thuật toán~1 tóm tắt quy trình thống nhất cho cả FedAvg và FedProx được hiện thực trong đề tài.
 
-Trong đề tài, tính dị biệt dữ liệu giao thông được hệ thống hóa theo hai trục chính và kiểm chứng bằng các công cụ định lượng:
+\begin{algorithm}[htbp]
+    \caption{Quy trình huấn luyện hợp nhất FedAvg ($\mu = 0$) và FedProx ($\mu > 0$).}
+    \label{alg:fedavg_fedprox}
+    \KwIn{Số vòng giao tiếp $T$, số epoch cục bộ $E$, tốc độ học $\eta$, hệ số $\mu \ge 0$, tập Client $\{1,\dots,K\}$}
+    \KwOut{Trọng số mô hình toàn cục tốt nhất $w^*$}
+    Khởi tạo trọng số toàn cục $w_0$, đặt $\text{best\_val\_mae} \leftarrow +\infty$\;
+    \For{$t = 0, 1, \dots, T - 1$}{
+        Server phát $w_t$ tới toàn bộ $K$ Client\;
+        \ForEach{Client $k \in \{1, \dots, K\}$ \textbf{song song / tuần tự}}{
+            Khởi tạo $w^{(k)} \leftarrow w_t$, sao chép bản tham chiếu đóng băng $w_{\text{ref}} \leftarrow w_t$\;
+            \For{$e = 1, \dots, E$}{
+                \ForEach{mini-batch $(X_b, Y_b) \in D_k$}{
+                    $\mathcal{L}_{\text{task}} \leftarrow \text{MSE}(f_{w^{(k)}}(X_b; A_k), Y_b)$\;
+                    \If{$\mu > 0$}{
+                        $\mathcal{L} \leftarrow \mathcal{L}_{\text{task}} + \frac{\mu}{2}\|w^{(k)} - w_{\text{ref}}\|_2^2$\;
+                    }
+                    \Else{
+                        $\mathcal{L} \leftarrow \mathcal{L}_{\text{task}}$\;
+                    }
+                    Cập nhật $w^{(k)}$ bằng bộ tối ưu Adam với tốc độ học $\eta$\;
+                }
+            }
+            Gửi $(w_{t+1}^{(k)}, n_k)$ về Server\;
+        }
+        Server tổng hợp: $w_{t+1} \leftarrow \sum_{k=1}^{K} \frac{n_k}{\sum_{j=1}^K n_j} w_{t+1}^{(k)}$\;
+        Đánh giá $w_{t+1}$ trên tập Validation toàn cục; nếu cải thiện thì cập nhật $w^* \leftarrow w_{t+1}$\;
+    }
+    \KwRet{$w^*$}
+\end{algorithm}
+
+Trong bài toán Học liên bang cho giao thông, tính dị biệt dữ liệu (Non-IID) thường xuất hiện dưới bốn dạng chính \cite{kairouz2021advances_fl,solans2024noniid}:
+\begin{enumerate}
+    \item \textbf{Spatial / Feature Distribution Skew:} Các khu vực địa lý khác nhau có phân bố vận tốc và đặc trưng giờ cao điểm riêng biệt (ví dụ đường cao tốc thông thoáng so với nút giao nội đô ùn tắc).
+    \item \textbf{Temporal Shift và Concept Drift:} Phân bố mẫu giữa các Client lệch nhau theo khung thời gian trong ngày hoặc thay đổi theo giai đoạn quan sát.
+    \item \textbf{Quantity Skew:} Sự mất cân bằng về số lượng mẫu hoặc số lượng cảm biến mà mỗi đơn vị quản lý nắm giữ.
+    \item \textbf{Graph Topology / Subgraph Skew:} Khi mạng lưới giao thông bị chia cắt theo khu vực, mỗi Client chỉ sở hữu một đồ thị con cục bộ (\textit{Local Graph}) $A_k \in \mathbb{R}^{N_k \times N_k}$ bị đứt các cạnh liên vùng thay vì đồ thị toàn cục (\textit{Global Graph}) $A \in \mathbb{R}^{N \times N}$. Cần lưu ý rằng trong kịch bản \textit{Local Graph}, việc điền giá trị $0$ (\textit{zero-padding}) cho các nút ngoài vùng là không hợp lệ vì giá trị $0\text{ mph}$ mang ngữ nghĩa ùn tắc/mất tín hiệu; do đó Client bắt buộc chỉ tích chập trên $A_k$, dẫn tới hiện tượng lệch cấu trúc giữa lúc huấn luyện và lúc đánh giá toàn mạng (\textit{Train--Test Graph Mismatch}).
+\end{enumerate}
+
+Cụ thể hóa các dạng dị biệt trên, bộ Benchmark thiết kế hai kịch bản phân hoạch độc lập để cô lập biến số thí nghiệm:
 \begin{itemize}
-    \item \textbf{Spatial Skew (Lệch không gian):} Các Client quản lý các cụm cảm biến tách biệt về mặt địa lý thu được từ thuật toán \textit{Spectral Clustering} \cite{vonluxburg2007spectral} trên đồ thị Laplacian chuẩn hóa. Điều này dẫn tới sự chênh lệch tự nhiên cả về phân phối tốc độ (\textit{Feature/Label Distribution Skew}) lẫn số lượng nút/mẫu giữa các Client (\textit{Quantity Skew}).
-    \item \textbf{Temporal Shift (Lệch pha thời gian):} Toàn bộ $207$ cảm biến được giữ nguyên cấu trúc đồ thị tại mỗi Client, nhưng tập mẫu thời gian được phân tách theo các giai đoạn hoặc khung giờ khác nhau (ví dụ giờ cao điểm so với giờ thấp điểm), tạo ra sự dịch chuyển phân phối theo trục thời gian.
+    \item \textbf{Kịch bản Spatial Skew (Lệch không gian + Local Graph):} Thực hiện thuật toán K-Means trên vector đặc trưng ghép chuẩn hóa của từng nút gồm $5$ thống kê vận tốc (trung bình, độ lệch chuẩn, phân vị $25\%$, trung vị, phân vị $75\%$) và $0.5$ lần vector nhúng phổ lấy từ $K$ trị riêng lớn nhất của ma trận kề chuẩn hóa đối xứng $D^{-1/2} A_{\text{sym}} D^{-1/2}$ \cite{vonluxburg2007spectral}. Mỗi Client nhận một cụm gồm $N_k$ cảm biến cùng đồ thị con $A_k$ tương ứng và toàn bộ $23.974$ cửa sổ thời gian.
+    \item \textbf{Kịch bản Temporal Shift (Lệch pha thời gian + Global Graph):} Giữ nguyên đồ thị toàn cục $207 \times 207$ tại mọi Client, phân tách các cửa sổ thời gian huấn luyện thành nhóm \textit{cao điểm} ($07\text{h}00$--$10\text{h}00$ và $16\text{h}00$--$19\text{h}00$) và nhóm \textit{thấp điểm} (các giờ còn lại) rồi chia không trùng lặp cho $5$ Client theo cặp trọng số ngược chiều nhau. Điều này tạo ra sự chuyển dịch mượt về tỷ lệ mẫu cao điểm từ Client đầu đến Client cuối mà không gây đứt gãy tô-pô đồ thị.
 \end{itemize}
-Để định lượng khách quan mức độ khác biệt phân phối tốc độ giữa hai Client $P_i$ và $P_j$, hệ thống sử dụng khoảng cách \textbf{Wasserstein-1} (Earth Mover's Distance):
+
+Để định lượng khách quan mức độ khác biệt phân phối vận tốc giữa hai Client $P_i$ và $P_j$, hệ thống sử dụng khoảng cách \textbf{Wasserstein-1} (Earth Mover's Distance):
 \begin{equation}
     W_1(P_i, P_j) = \int_{-\infty}^{+\infty} |F_i(x) - F_j(x)| \, dx
 \end{equation}
 với $F_i, F_j$ lần lượt là hàm phân phối tích lũy thực nghiệm (ECDF) của vận tốc tại Client $i$ và Client $j$.
 
 \subsection{Hệ thống chỉ số đánh giá}
-Sau khi suy luận trên tập kiểm thử, kết quả dự báo $\hat{Y}$ và nhãn thực tế $Y$ được khử chuẩn hóa Z-score về đơn vị vật lý dặm/giờ ($\text{mph}$): $y_{\text{real}} = y_{\text{norm}} \cdot \sigma_{\text{train}} + \mu_{\text{train}}$.
+Sau khi suy luận trên tập kiểm thử, kết quả dự báo $\hat{Y}$ và nhãn thực tế $Y$ được khử chuẩn hóa Z-score về đơn vị vật lý dặm/giờ ($\text{mph}$) bằng thống kê của riêng tập huấn luyện: $y_{\text{real}} = y_{\text{norm}} \cdot \sigma_{\text{train}} + \mu_{\text{train}}$.
 
-\textbf{Nhóm chỉ số độ chính xác có mặt nạ lọc (Masked Accuracy Metrics):} Do cảm biến thực tế có thể phát sinh điểm lỗi hoặc mất tín hiệu ($y \le 0$ hoặc \texttt{NaN}), tập đánh giá hợp lệ được xác định bởi mặt nạ $M = \{ (t, v) \mid y_{t,v} > 0 \text{ và } y_{t,v}, \hat{y}_{t,v} \text{ hữu hạn} \}$. Ba chỉ số chuẩn mực được tính trên $M$ gồm:
+\textbf{Quy ước xử lý giá trị $0$ giữa Tiền xử lý và Đánh giá:} Trong dữ liệu cảm biến giao thông thực tế, giá trị $0\text{ mph}$ có thể phản ánh trạng thái tắc nghẽn đứng yên hoặc thiếu quan sát tạm thời. Để tránh bóp méo cấu trúc liên tục của chuỗi thời gian, toàn bộ giá trị $0$ được \textit{giữ nguyên} trong giai đoạn tiền xử lý và huấn luyện. Ngược lại, khi tính các chỉ số đánh giá chất lượng dự báo (\textit{Masked Evaluation}), hệ thống áp dụng mặt nạ lọc $M = \{ (t, v) \mid y_{t,v} > 0 \text{ và } y_{t,v}, \hat{y}_{t,v} \text{ hữu hạn} \}$ theo đúng chuẩn mực học thuật của DCRNN \cite{li2018dcrnn_traffic} nhằm tránh lỗi chia cho $0$ ở chỉ số MAPE và đảm bảo khả năng đối chiếu trực tiếp với các công trình trước đó.
+
+\textbf{Nhóm chỉ số độ chính xác có mặt nạ lọc (Masked Accuracy Metrics):} Ba chỉ số bổ trợ lẫn nhau được tính trên tập hợp lệ $M$:
 \begin{align}
     \text{MAE}  &= \frac{1}{|M|} \sum_{(t, v) \in M} |y_{t, v} - \hat{y}_{t, v}| \quad (\text{mph}) \\
     \text{RMSE} &= \sqrt{\frac{1}{|M|} \sum_{(t, v) \in M} (y_{t, v} - \hat{y}_{t, v})^2} \quad (\text{mph}) \\
     \text{MAPE} &= \frac{1}{|M|} \sum_{(t, v) \in M} \left| \frac{y_{t, v} - \hat{y}_{t, v}}{y_{t, v}} \right| \times 100\%
 \end{align}
-Các chỉ số này được bóc tách đánh giá theo bốn chân trời dự báo: $15$ phút (bước $3$), $30$ phút (bước $6$), $60$ phút (bước $12$) và toàn chuỗi $12$ bước (\textit{Overall}).
+Trong đó MAE phản ánh sai số vật lý trung bình tuyến tính; RMSE phạt bình phương các sai số lớn nên đặc biệt nhạy với các đỉnh ùn tắc đột biến; còn MAPE đo sai số tương đối nên nhạy cảm mạnh khi vận tốc thực $y_{t,v}$ xuống thấp. Các chỉ số được bóc tách theo bốn chân trời: $15$ phút (bước $3$), $30$ phút (bước $6$), $60$ phút (bước $12$) và toàn chuỗi $12$ bước (\textit{Overall}).
 
-\textbf{Nhóm chỉ số công bằng (Fairness Metrics):} Chỉ số MAE trung bình toàn mạng dễ bị chi phối bởi đa số các nút có giao thông ổn định, che khuất hiệu năng kém tại các nút ùn tắc phức tạp \cite{li2020qffl}. Do đó, từ vector sai số riêng từng nút $\{\text{MAE}_v\}_{v=1}^N$, đề tài tính thêm:
+\textbf{Nhóm chỉ số công bằng (Fairness Metrics):} Chỉ số MAE trung bình toàn mạng dễ bị chi phối bởi đa số các nút cao tốc thông thoáng, che khuất hiệu năng kém tại các nút ùn tắc phức tạp \cite{li2020qffl}. Từ vector sai số riêng từng cảm biến $\{\text{MAE}_v\}_{v=1}^N$, đề tài tính thêm:
 \begin{itemize}
-    \item \textbf{Worst-Node MAE:} $\max_{v \in V} \text{MAE}_v$, phản ánh sai số cực đại tại cảm biến tệ nhất.
-    \item \textbf{Worst-Decile MAE:} Trung bình sai số tại $10\%$ số nút tệ nhất toàn mạng ($k = \lceil 0.10 \times 207 \rceil = 21$ cảm biến).
+    \item \textbf{Worst-Node MAE:} $\max_{v \in V} \text{MAE}_v$, phản ánh sai số cực đại tại cảm biến tệ nhất trong mạng lưới.
+    \item \textbf{Worst-Decile MAE:} Trung bình sai số tại $10\%$ số nút có lỗi lớn nhất toàn mạng ($k = \lceil 0.10 \times 207 \rceil = 21$ cảm biến).
     \item \textbf{Fairness Gap:} Tỷ số giữa nhóm $10\%$ nút tệ nhất và nhóm $10\%$ nút tốt nhất:
     \begin{equation}
         \text{Fairness Gap} = \frac{\text{Worst-Decile MAE}}{\text{Best-Decile MAE} + \varepsilon}
     \end{equation}
-    Giá trị Fairness Gap càng tiến gần về $1$ cho thấy chất lượng dự báo càng đồng đều giữa các khu vực địa lý.
 \end{itemize}
+Lưu ý phân tích quan trọng: vì Fairness Gap là một tỷ số tương đối, một mô hình có sai số kém đồng đều trên cả nhóm tốt nhất lẫn nhóm tệ nhất vẫn có thể cho giá trị Fairness Gap nhỏ. Do đó, đánh giá công bằng luôn yêu cầu đọc đồng thời cặp chỉ số $(\text{Worst-Decile MAE}, \text{Fairness Gap})$ thay vì diễn giải tách rời.
 
-\subsection{Bộ dữ liệu METR-LA và công nghệ sử dụng}
-\begin{itemize}
-    \item \textbf{Bộ dữ liệu METR-LA:} Là bộ dữ liệu giao thông chuẩn học thuật do Li và cộng sự công bố cùng mô hình DCRNN \cite{li2018dcrnn_traffic}, thu thập từ $207$ cảm biến vòng từ trên hệ thống đường cao tốc Los Angeles trong $4$ tháng (từ $01/03/2012$ đến $30/06/2012$) với chu kỳ $5$ phút. Nhóm khai thác phiên bản phân tách định dạng Parquet (\texttt{witgaw/METR-LA} trên Hugging Face) kết hợp ma trận kề gốc, đồng thời chuẩn hóa lại định nghĩa trường $d_0$ là \textit{Traffic Speed} ($\text{mph}$) theo tài liệu gốc để đảm bảo nhất quán về ý nghĩa vật lý.
-    \item \textbf{Hệ sinh thái công nghệ:} Toàn bộ mã nguồn được phát triển trên \textbf{Python 3.12}. Trong đó, các kiến trúc mạng hồi quy (GRU, LSTM), mạng tích chập đồ thị Chebyshev (STGCN) và hạ tầng giao tiếp liên bang (Client/Server/Trainer) được hiện thực thuần bằng \textbf{PyTorch} (không phụ thuộc vào thư viện đồ thị ngoài như PyTorch Geometric nhằm kiểm soát chặt chẽ kích thước tham số và tương thích phần cứng CUDA); các tác vụ phân tích, phân hoạch phổ và trực quan hóa sử dụng \textbf{NumPy}, \textbf{Pandas}, \textbf{Scikit-learn}, \textbf{SciPy}, \textbf{Matplotlib} và cấu hình \textbf{PyYAML}.
-\end{itemize}
+\subsection{Đặc tả bộ dữ liệu METR-LA và hệ sinh thái công nghệ}
+\textbf{Bộ dữ liệu METR-LA:} Là bộ dữ liệu chuẩn học thuật do Li và cộng sự công bố cùng mô hình DCRNN \cite{li2018dcrnn_traffic}, thu thập từ $207$ cảm biến vòng từ trên hệ thống đường cao tốc khu vực Los Angeles, Hoa Kỳ trong $4$ tháng (từ $01/03/2012$ đến $30/06/2012$) với chu kỳ $5$ phút. Dù được thu thập từ năm $2012$, METR-LA giữ vai trò hệ quy chiếu chuẩn mực xuyên suốt trong các nghiên cứu GNN và FL giao thông, cho phép đối chứng trực tiếp độ chính xác với văn liệu quốc tế. Nhóm khai thác phiên bản Parquet công khai (\texttt{witgaw/METR-LA}) kết hợp ma trận kề gốc, đồng thời làm rõ trường đặc trưng chính $d_0$ là \textit{Traffic Speed} ($\text{mph}$) thay vì cách gọi chung chung ở phần mô tả nguồn mở.
+
+Để loại bỏ hoàn toàn nguy cơ rò rỉ dữ liệu từ tương lai khi tái tạo các cửa sổ trượt liên tiếp, bộ dữ liệu được chia tuần tự theo trục thời gian theo tỷ lệ $70\% / 10\% / 20\%$ cho Train / Validation / Test trước khi tính thống kê chuẩn hóa ($\mu_{\text{train}}, \sigma_{\text{train}}$ chỉ được ước lượng trên $X_{\text{train}}$). Bảng~\ref{tab:metr_la_summary} tổng hợp các chỉ số kiểm định chất lượng thực tế trên tập dữ liệu đã tiền xử lý của đề tài.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Thống kê kiểm định chất lượng và cấu trúc bộ dữ liệu METR-LA đã tiền xử lý.}
+    \label{tab:metr_la_summary}
+    \resizebox{\textwidth}{!}{%
+    \begin{tabular}{ll}
+        \toprule
+        \textbf{Thuộc tính kiểm định} & \textbf{Giá trị thực tế xác minh} \\
+        \midrule
+        Quy mô không gian & $207$ cảm biến; đồ thị đối xứng $(207, 207)$ với $2.626$ cạnh khác $0$ ngoài đường chéo (mật độ $6.16\%$) \\
+        Quy mô thời gian & $34.249$ mốc thời gian duy nhất ($01/03/2012$ -- $30/06/2012$, chu kỳ $5$ phút); $7.089.543$ bản ghi gốc \\
+        Kích thước các tập mẫu & Train: $23.974$ ($70\%$); Validation: $3.425$ ($10\%$); Test: $6.850$ ($20\%$) \\
+        Cấu trúc tensor 4D & $X \in \mathbb{R}^{B \times 12 \times 207 \times 2}$ ($60$ phút vào), $Y \in \mathbb{R}^{B \times 12 \times 207 \times 1}$ ($60$ phút ra) \\
+        Thống kê chuẩn hóa (Train) & Z-score trên $d_0$: $\mu_{\text{train}} = 54.4059\text{ mph}$, $\sigma_{\text{train}} = 19.4937\text{ mph}$; giữ nguyên $d_1 \in [0, 1]$ \\
+        Tính toàn vẹn và hợp lệ & $0$ giá trị \texttt{NaN}/\texttt{Inf} trên cả 3 tập; miền vận tốc hợp lệ $[0.0, 70.0]\text{ mph}$ \\
+        Tỷ lệ quan sát bằng $0\text{ mph}$ & Train: $7.13\%$; Validation: $6.96\%$; Test: $12.11\%$ (được lọc khi tính Masked Metrics) \\
+        \bottomrule
+    \end{tabular}%
+    }
+\end{table}
+
+Bên cạnh chất lượng kỹ thuật cao, đồ án cũng ghi nhận ba giới hạn tự nhiên của bộ dữ liệu: (1) khoảng thời gian $4$ tháng chưa phản ánh đầy đủ biến động theo mùa dài hạn; (2) thiếu biến ngoại sinh như thời tiết hay sự cố tai nạn đột xuất; và (3) tỷ lệ vận tốc $0\text{ mph}$ ở tập kiểm thử ($12.11\%$) cao hơn tập huấn luyện ($7.13\%$), cho thấy sự dịch chuyển phân bố tự nhiên theo thời gian và củng cố tính cần thiết của cơ chế đánh giá có mặt nạ.
+
+\textbf{Hệ sinh thái công nghệ:} Toàn bộ mã nguồn được xây dựng trên \textbf{Python 3.12}. Ba kiến trúc mô hình (GRU, LSTM, STGCN) cùng hạ tầng giao tiếp liên bang (Client/Server/Trainer) được hiện thực thuần bằng \textbf{PyTorch} (không phụ thuộc thư viện đồ thị ngoài như PyTorch Geometric nhằm kiểm soát chặt chẽ kích thước tensor, tốc độ tính toán trên GPU CUDA và tính độc lập của cấu trúc \texttt{state\_dict}). Các tác vụ phân hoạch dữ liệu, tính khoảng cách Wasserstein và xuất đồ thị trực quan sử dụng \textbf{NumPy}, \textbf{Pandas}, \textbf{SciPy}, \textbf{Matplotlib} và cấu hình tập trung \textbf{PyYAML}.
 
 \subsection{Kết chương}
-Chương 2 đã hệ thống hóa đầy đủ nền tảng lý thuyết toán học và công nghệ cho đề tài, bao gồm phát biểu bài toán dự báo trên đồ thị không gian -- thời gian, kiến trúc GRU, LSTM, STGCN, cơ chế tối ưu liên bang FedAvg và FedProx trên dữ liệu Non-IID, cùng khung chỉ số đánh giá đa chân trời và công bằng theo nút. Các công thức và quy ước kỹ thuật này là cơ sở để khảo sát vị trí của đề tài trong bối cảnh các công trình liên quan ở Chương 3 và thiết kế kiến trúc Benchmark ở các chương tiếp theo.
+Chương 2 đã hệ thống hóa đầy đủ cơ sở toán học và kỹ thuật của đề tài, từ biểu diễn đồ thị phổ, kiến trúc RNN và STGCN bất biến kích thước nút, quy trình tối ưu FedAvg/FedProx, phân loại bốn dạng Non-IID trong giao thông, hệ chỉ số đánh giá đa chân trời và công bằng, đến hồ sơ kiểm định định lượng của tập dữ liệu METR-LA. Nền tảng này là điểm tựa trực tiếp để đối chiếu các công trình liên quan ở Chương 3 và thiết kế kiến trúc hệ thống Benchmark ở Chương 4.

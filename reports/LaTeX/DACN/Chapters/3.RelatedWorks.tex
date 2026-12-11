@@ -1,63 +1,75 @@
 \section{Công trình liên quan}
 
 \subsection{Dự báo giao thông không gian - thời gian tập trung}
-Nghiên cứu dự báo giao thông đã phát triển qua ba thế hệ phương pháp chính. Ở giai đoạn đầu, các mô hình thống kê cổ điển như ARIMA hoặc máy vector hỗ trợ (SVR) xử lý từng trạm cảm biến như một chuỗi thời gian 1 chiều độc lập, do đó không nắm bắt được tính phi tuyến phức tạp và bỏ qua hoàn toàn tương quan không gian giữa các tuyến đường. Sự xuất hiện của mạng hồi quy có cổng như LSTM \cite{hochreiter1997lstm} và GRU \cite{cho2014gru} giúp cải thiện đáng kể khả năng mô hình hóa phụ thuộc thời gian dài hạn, song vẫn mang tính \textit{spatial-agnostic} nếu không có cơ chế truyền tin giữa các nút.
+Nghiên cứu dự báo giao thông ngắn hạn đã trải qua ba làn sóng chuyển dịch phương pháp luận rõ rệt. Ở giai đoạn đầu, các mô hình thống kê tham số và học máy cổ điển như ARIMA hoặc máy vector hỗ trợ (SVR) xử lý từng trạm cảm biến như một chuỗi thời gian một chiều độc lập. Do dựa trên giả định tuyến tính hoặc phụ thuộc ngắn hạn cục bộ, nhóm phương pháp này gặp giới hạn lớn khi đối mặt với tính phi tuyến mạnh tại giờ cao điểm và hoàn toàn bỏ qua sự lan truyền trạng thái giữa các nút giao lân cận. Sự ra đời của các kiến trúc hồi quy có cổng như \textbf{LSTM} \cite{hochreiter1997lstm} và \textbf{GRU} \cite{cho2014gru} đã giải quyết tốt bài toán phụ thuộc thời gian dài hạn; tuy nhiên, nếu triển khai theo từng nút độc lập, chúng vẫn mang tính \textit{spatial-agnostic} và không nắm bắt được cấu trúc tô-pô của mạng đường bộ.
 
-Bước ngoặt của bài toán đến từ việc kết hợp mạng nơ-ron đồ thị (GNN) với mô hình chuỗi thời gian trong kiến trúc tập trung:
+Bước ngoặt quyết định của lĩnh vực đến từ việc tích hợp mạng nơ-ron đồ thị (GNN) vào mô hình dự báo chuỗi thời gian theo hướng tập trung:
 \begin{itemize}
-    \item \textbf{DCRNN} \cite{li2018dcrnn_traffic} đề xuất phép tích chập khuếch tán (\textit{Diffusion Convolution}) mô hình hóa dòng giao thông như một quá trình bước đi ngẫu nhiên có hướng trên đồ thị kết hợp kiến trúc mã hóa--giải mã GRU, đồng thời thiết lập chuẩn đánh giá trên tập dữ liệu METR-LA.
-    \item \textbf{STGCN} \cite{yu2018stgcn} loại bỏ hoàn toàn các lớp hồi quy chậm chạp, thay bằng tích chập thời gian 1D có cổng (GLU) kẹp giữa phép tích chập đồ thị phổ Chebyshev \cite{defferrard2016chebnet}, qua đó rút ngắn thời gian huấn luyện đáng kể trong khi giữ vững độ chính xác.
-    \item \textbf{Graph WaveNet} \cite{wu2019graphwavenet} và \textbf{ASTGCN} \cite{guo2019astgcn} tiếp tục mở rộng hướng đi này bằng ma trận kề thích nghi tự học và cơ chế tập trung (Attention) không--thời gian để nắm bắt các tương quan động.
+    \item \textbf{DCRNN} \cite{li2018dcrnn_traffic} mô hình hóa dòng giao thông như một quá trình khuếch tán hai chiều theo bước đi ngẫu nhiên trên đồ thị có hướng, kết hợp kiến trúc mã hóa -- giải mã GRU và đồng thời thiết lập hệ quy chiếu kinh điển trên tập METR-LA.
+    \item \textbf{STGCN} \cite{yu2018stgcn} loại bỏ hoàn toàn nút thắt tuần tự của mạng hồi quy bằng cách sử dụng các lớp tích chập thời gian 1D có cổng (GLU) kẹp giữa phép tích chập đồ thị phổ Chebyshev \cite{defferrard2016chebnet}, đạt tốc độ huấn luyện nhanh hơn nhiều lần trong khi vẫn bảo toàn độ chính xác cao.
+    \item \textbf{Graph WaveNet} \cite{wu2019graphwavenet} và \textbf{ASTGCN} \cite{guo2019astgcn} tiếp tục mở rộng năng lực biểu diễn bằng cách học ma trận kề thích nghi ẩn và cơ chế tập trung (Attention) không -- thời gian để nắm bắt các mối liên hệ động vượt ra ngoài khoảng cách địa lý tĩnh.
 \end{itemize}
-Điểm hạn chế chung của toàn bộ các công trình trên là giả định toàn bộ dữ liệu lịch sử của mạng lưới được gom về một máy chủ tập trung, gây khó khăn về băng thông và vi phạm quyền riêng tư khi triển khai liên khu vực.
+Mặc dù đạt độ chính xác rất cao, toàn bộ nhóm công trình tập trung này đều đặt trên giả định rằng dữ liệu lịch sử thô từ mọi trạm cảm biến có thể gom về một máy chủ trung tâm. Khi chuyển sang bối cảnh hạ tầng đô thị phân quyền sở hữu hoặc mạng cảm biến quy mô lớn, rào cản về băng thông truyền tải, độ trễ mạng và quyền riêng tư dữ liệu khiến giả định tập trung trở nên khó khả thi.
 
-\subsection{Học liên bang trên dữ liệu Non-IID và dữ liệu đồ thị}
-Trong lĩnh vực Học liên bang tổng quát, thuật toán nền tảng \textbf{FedAvg} \cite{mcmahan2017fedavg} cho thấy hiệu quả cao trên dữ liệu IID nhưng nhanh chóng suy giảm độ chính xác khi các Client có phân phối lệch nhau (\textit{Non-IID}) do hiện tượng trôi dạt cục bộ (\textit{Client Drift}). Để khắc phục, nhiều thuật toán cải tiến đã được đề xuất: \textbf{FedProx} \cite{li2020fedprox} bổ sung số hạng ràng buộc khoảng cách $\frac{\mu}{2}\|w - w_t\|_2^2$ nhằm ổn định cập nhật cục bộ; \textbf{SCAFFOLD} \cite{karimireddy2020scaffold} sử dụng các biến điều khiển phương sai (\textit{control variates}) để hiệu chỉnh hướng gradient giữa Client và Server. Bên cạnh mục tiêu giảm sai số trung bình, Li và cộng sự \cite{li2020qffl} đề xuất \textbf{q-FFL}, đặt ra yêu cầu bắt buộc về \textit{tính công bằng (Fairness)} trong phân phối độ chính xác giữa các Client tham gia.
+\subsection{Học liên bang dưới dữ liệu Non-IID, tính công bằng và dữ liệu đồ thị}
+Trong Học liên bang tổng quát, công trình khai phá \textbf{FedAvg} \cite{mcmahan2017fedavg} chứng minh rằng việc trung bình hóa trọng số theo vòng giao tiếp đạt hiệu năng gần tương đương học tập trung khi dữ liệu giữa các Client là độc lập và phân phối giống nhau (IID). Tuy nhiên, các tổng quan hệ thống về FL \cite{kairouz2021advances_fl,solans2024noniid} chỉ ra rằng tính dị biệt thống kê (\textit{Non-IID}) là nguyên nhân hàng đầu gây suy giảm tốc độ hội tụ và tạo hiện tượng trôi dạt cục bộ (\textit{Client Drift}).
 
-Khi chuyển sang bài toán học liên bang trên dữ liệu có cấu trúc đồ thị (\textit{Subgraph Federated Learning}), thách thức trở nên phức tạp hơn do tính phụ thuộc giữa các mẫu không còn độc lập. \textbf{FedSage+} \cite{zhang2021fedsage} chỉ ra rằng việc phân hoạch đồ thị lớn cho các Client làm đứt gãy các cạnh liên vùng (\textit{missing cross-client edges}), khiến quá trình truyền tin của GNN bị thiếu hụt thông tin lân cận. Trong khi đó, \textbf{GCFL} \cite{xie2021gcfl} phân tích hiện tượng phân kỳ cấu trúc đồ thị khi các Client sở hữu các đồ thị con có phổ đặc trưng khác nhau. Đây cũng chính là cơ sở lý thuyết giải thích hiện tượng \textit{Topology Shift} xảy ra với mô hình STGCN khi chạy trong kịch bản phân hoạch không gian.
+Nhiều nhánh cải tiến đã được đề xuất để đối phó với tính dị biệt dữ liệu, tập trung vào ba khía cạnh:
+\begin{enumerate}
+    \item \textbf{Điều chuẩn tối ưu cục bộ:} \textbf{FedProx} \cite{li2020fedprox} bổ sung số hạng phạt khoảng cách $\frac{\mu}{2}\|w - w_t\|_2^2$ nhằm ràng buộc mô hình cục bộ bám gần tâm toàn cục, trong khi \textbf{SCAFFOLD} \cite{karimireddy2020scaffold} sử dụng biến điều khiển phương sai (\textit{control variates}) để hiệu chỉnh trực tiếp hướng gradient tại từng Client, đổi lại chi phí truyền thông và bộ nhớ trạng thái tăng gấp đôi.
+    \item \textbf{Tính công bằng và cá nhân hóa:} Nhận thấy các thuật toán tối ưu sai số trung bình thường hy sinh hiệu năng của các Client thiểu số hoặc dữ liệu khó, \textbf{q-FFL} \cite{li2020qffl} tái phân bổ trọng số hàm mất mát theo lũy thừa bậc $q$ để làm đồng đều độ chính xác toàn mạng. Theo hướng bổ sung, \textbf{Ditto} \cite{li2021ditto} cho phép mỗi Client duy trì một mô hình cá nhân hóa riêng bên cạnh mô hình toàn cục dùng chung, qua đó giải quyết sự đánh đổi giữa khả năng tổng quát hóa toàn mạng và mức độ thích nghi cục bộ.
+    \item \textbf{Học liên bang trên dữ liệu đồ thị (\textit{Subgraph FL}):} Khi áp dụng FL lên bài toán đồ thị, sự phụ thuộc giữa các nút không còn độc lập. \textbf{FedSage+} \cite{zhang2021fedsage} chỉ ra rằng việc cắt một đồ thị lớn thành các đồ thị con cục bộ làm mất các cạnh nối liên Client (\textit{missing cross-client edges}), khiến phép truyền tin của GNN bị đứt gãy tại các nút biên; nghiên cứu này đề xuất bộ sinh lân cận ảo để bù đắp nhưng làm tăng phức tạp mô hình và rủi ro rò rỉ thông tin cấu trúc. Trong khi đó, \textbf{GCFL} \cite{xie2021gcfl} chứng minh sự khác biệt phổ và cấu trúc đồ thị giữa các Client (\textit{Topology/Spectral Divergence}) làm tổng hợp trọng số toàn cục kém hiệu quả nếu không phân cụm mô hình.
+\end{enumerate}
 
 \subsection{Học liên bang trong dự báo giao thông thông minh}
-Gần đây, một số nghiên cứu đã bắt đầu kết hợp Học liên bang vào bài toán dự báo giao thông đô thị:
+Xu hướng kết hợp Học liên bang với dự báo giao thông đô thị phát triển nhanh trong giai đoạn 2020--2024 nhằm cân bằng giữa bảo mật dữ liệu khu vực và độ chính xác dự báo:
 \begin{itemize}
-    \item \textbf{FedGRU} \cite{liu2020fedgru} là một trong những công trình tiên phong áp dụng FedAvg cho dự báo lưu lượng giao thông, kết hợp gom cụm các tổ chức tham gia theo nhóm tương đồng. Tuy nhiên, kiến trúc sử dụng GRU thuần túy nên bỏ qua mối quan hệ tô-pô chi tiết giữa từng cặp cảm biến.
-    \item \textbf{CNFGNN} \cite{meng2021cnfgnn} giải quyết bài toán mô hình hóa đồ thị phân tán bằng cách tách riêng bộ trích xuất thời gian cục bộ đặt tại mỗi nút và mô hình đồ thị đặt tại Server để trao đổi biểu diễn ẩn liên nút qua từng bước, dù vậy chi phí giao tiếp đặc trưng ẩn ở mọi mẫu vẫn còn cao.
-    \item \textbf{FASTGNN} \cite{zhang2021fastgnn} triển khai dự báo tốc độ giao thông trên tập METR-LA bằng kiến trúc đồ thị kết hợp cơ chế Differential Privacy nhằm bảo vệ thông tin cấu trúc đồ thị của từng khu vực quản lý.
+    \item \textbf{FedGRU} \cite{liu2020fedgru} là công trình tiêu biểu đầu tiên đưa FedAvg vào bài toán dự báo lưu lượng giao thông, kết hợp gom cụm các đơn vị tham gia theo mức độ tương đồng trước khi tổng hợp. Tuy vậy, do sử dụng kiến trúc GRU thuần túy, FedGRU bỏ qua thông tin kết nối không gian chi tiết của mạng lưới đường bộ.
+    \item \textbf{CNFGNN} \cite{meng2021cnfgnn} tách kiến trúc dự báo thành bộ trích xuất thời gian đặt cục bộ tại mỗi nút và mô hình đồ thị đặt tại Server để trao đổi vector ẩn liên nút. Cách tiếp cận này bảo toàn tương quan không gian toàn mạng nhưng phát sinh lưu lượng truyền thông lớn do phải gửi biểu diễn ẩn ở mỗi bước xử lý.
+    \item \textbf{FASTGNN} \cite{zhang2021fastgnn} triển khai dự báo tốc độ trên METR-LA bằng kiến trúc mạng đồ thị kết hợp cơ chế làm nhiễu vi sai riêng tư (\textit{Differential Privacy}) lên thông tin cấu trúc lân cận; tuy nhiên việc thêm nhiễu bảo mật lại tạo thêm đánh đổi về độ chính xác dự báo ở các chân trời dài.
+    \item \textbf{Xia và cộng sự (2023)} \cite{xia2023fedgcn_traffic} kết hợp mạng tích chập đồ thị (GCN) và Học liên bang cho dự báo lưu lượng ngắn hạn, cho thấy tiềm năng khai thác thông tin tô-pô trong môi trường phân tán nhưng chưa tách bạch ảnh hưởng riêng rẽ của lệch phân phối không gian so với lệch khung giờ.
+    \item \textbf{Shen (2024)} \cite{shen2024decentralized_fl} đề xuất mô hình không gian -- thời gian dựa trên Học liên bang phi tập trung (\textit{Decentralized FL}) để dự báo tốc độ giao thông vận tải hàng hóa mà không cần máy chủ tổng hợp trung tâm, nhấn mạnh nhu cầu giảm điểm nghẽn cổ chai ở Server.
+    \item \textbf{FedAGAT} \cite{alhuthaifi2024fedagat} (Al-Huthaifi và cộng sự, 2024) sử dụng cơ chế gom cụm cộng đồng liên bang kết hợp mạng chú ý đồ thị thích nghi để cải thiện độ chính xác theo thời gian thực khi phân bố dữ liệu giữa các vùng không đồng nhất.
 \end{itemize}
-Mặc dù các phương pháp trên đề xuất nhiều cơ chế cải tiến thuật toán, mỗi công trình lại sử dụng cách chia dữ liệu Client riêng biệt (ví dụ chia ngẫu nhiên đều hoặc tự chọn ngưỡng cụm), khiến việc so sánh công bằng hiệu quả thực chất giữa các mô hình gặp nhiều khó khăn.
+
+Nhìn chung, các nghiên cứu ứng dụng FL trong giao thông giai đoạn 2020--2024 chủ yếu tập trung đề xuất biến thể kiến trúc hoặc cơ chế tổng hợp mới, nhưng lại gặp ba điểm hạn chế lặp lại: (1) mỗi bài tự thiết kế kịch bản chia dữ liệu riêng (chia ngẫu nhiên đều hoặc tự chọn ngưỡng cụm), khiến việc đối chiếu công bằng giữa các công trình gần như bất khả thi; (2) chưa cô lập rạch ròi giữa \textit{Spatial Skew} (kèm cắt đồ thị con) và \textit{Temporal Shift} (giữ đồ thị toàn cục); và (3) hầu như chỉ báo cáo sai số trung bình toàn mạng mà thiếu phân tích tính công bằng tại các trạm cảm biến yếu thế.
 
 \subsection{Các bộ Benchmark hiện có và khoảng trống nghiên cứu}
-Trong cộng đồng FL, các hệ thống benchmark chuẩn như \textbf{LEAF} \cite{caldas2018leaf} đã chuẩn hóa các kịch bản Non-IID cho dữ liệu ảnh và văn bản, còn \textbf{FedGraphNN} \cite{he2021fedgraphnn} mở rộng hạ tầng benchmark sang các tác vụ phân loại nút và đồ thị tĩnh. Tuy nhiên, đối với bài toán \textit{dự báo chuỗi thời gian giao thông không gian -- thời gian}, hiện vẫn thiếu một bộ benchmark đồng nhất kết nối được đồng thời yếu tố đồ thị động, các kịch bản Non-IID tự nhiên và đánh giá tính công bằng ở cấp độ từng cảm biến.
+Trong cộng đồng Học liên bang nói chung, \textbf{LEAF} \cite{caldas2018leaf} đóng vai trò bộ chuẩn kinh điển cho dữ liệu ảnh và văn bản (FEMNIST, Shakespeare), giúp chuẩn hóa quy trình chia tách theo người dùng và đảm bảo khả năng tái lập. Mở rộng sang miền đồ thị, \textbf{FedGraphNN} \cite{he2021fedgraphnn} cung cấp khung thử nghiệm thống nhất cho các tác vụ phân loại nút, dự đoán cạnh và phân loại đồ thị tĩnh. Tuy nhiên, các bộ benchmark này được thiết kế cho đồ thị tĩnh hoặc dữ liệu phi thời gian, chưa hỗ trợ cấu trúc chuỗi thời gian đa chiều $(B, T, N, F)$, khử chuẩn hóa theo đơn vị vật lý giao thông, đánh giá đa chân trời ($15/30/60$ phút) và các chỉ số công bằng theo cảm biến.
 
-Bảng~\ref{tab:related_works_comparison} tổng hợp và đối chiếu đề tài của nhóm với các công trình tiêu biểu trước đây trên năm tiêu chí cốt lõi.
+Bảng~\ref{tab:related_works_comparison} tổng hợp và đối chiếu vị trí của đề tài với các công trình tiêu biểu giai đoạn 2018--2024 trên sáu tiêu chí cốt lõi.
 
 \begin{table}[htbp]
     \centering
-    \caption{So sánh đề tài với các công trình và bộ Benchmark liên quan.}
+    \caption{Đối chiếu đề tài với các công trình và bộ Benchmark liên quan.}
     \label{tab:related_works_comparison}
     \resizebox{\textwidth}{!}{%
-    \begin{tabular}{lccccc}
+    \begin{tabular}{lcccccc}
         \toprule
-        \textbf{Công trình / Hệ thống} & \textbf{Đồ thị K-T} & \textbf{Học liên bang} & \textbf{Non-IID (Spatial \& Temporal)} & \textbf{Fairness theo nút} & \textbf{Benchmark đa mô hình} \\
+        \textbf{Công trình / Hệ thống} & \textbf{Đồ thị K-T} & \textbf{Học liên bang} & \textbf{Non-IID (Spatial \& Temporal)} & \textbf{Fairness theo nút} & \textbf{Đối sánh RNN vs. GNN} & \textbf{Split cố định tái lập} \\
         \midrule
-        DCRNN \cite{li2018dcrnn_traffic} & \cmark & \ding{55} & \ding{55} & \ding{55} & \ding{55} \\
-        STGCN \cite{yu2018stgcn} & \cmark & \ding{55} & \ding{55} & \ding{55} & \ding{55} \\
-        FedGRU \cite{liu2020fedgru} & \ding{55} & \cmark & Một phần (cụm) & \ding{55} & \ding{55} \\
-        CNFGNN \cite{meng2021cnfgnn} & \cmark & \cmark & Một phần (theo nút) & \ding{55} & \ding{55} \\
-        FASTGNN \cite{zhang2021fastgnn} & \cmark & \cmark & Một phần (không gian) & \ding{55} & \ding{55} \\
-        FedGraphNN \cite{he2021fedgraphnn} & Đồ thị tĩnh & \cmark & \cmark & \ding{55} & \cmark \\
+        DCRNN \cite{li2018dcrnn_traffic} & \cmark & \ding{55} & \ding{55} & \ding{55} & \ding{55} & Tập trung \\
+        STGCN \cite{yu2018stgcn} & \cmark & \ding{55} & \ding{55} & \ding{55} & \ding{55} & Tập trung \\
+        FedGRU \cite{liu2020fedgru} & \ding{55} & \cmark & Một phần (cụm) & \ding{55} & \ding{55} & \ding{55} \\
+        CNFGNN \cite{meng2021cnfgnn} & \cmark & \cmark & Một phần (theo nút) & \ding{55} & \ding{55} & \ding{55} \\
+        FASTGNN \cite{zhang2021fastgnn} & \cmark & \cmark & Một phần (không gian) & \ding{55} & \ding{55} & \ding{55} \\
+        Xia và cs. (2023) \cite{xia2023fedgcn_traffic} & \cmark & \cmark & Một phần & \ding{55} & \ding{55} & \ding{55} \\
+        Shen (2024) \cite{shen2024decentralized_fl} & \cmark & \cmark (Phi tập trung) & Một phần & \ding{55} & \ding{55} & \ding{55} \\
+        FedAGAT (2024) \cite{alhuthaifi2024fedagat} & \cmark & \cmark & Một phần (cộng đồng) & \ding{55} & \ding{55} & \ding{55} \\
+        FedGraphNN \cite{he2021fedgraphnn} & Đồ thị tĩnh & \cmark & \cmark & \ding{55} & \ding{55} & \cmark \\
         \midrule
-        \textbf{Đề tài của nhóm} & \cmark & \cmark & \cmark \textbf{(Định lượng rõ)} & \cmark & \cmark \textbf{(21 luồng)} \\
+        \textbf{Đề tài của nhóm} & \cmark & \cmark & \cmark \textbf{(Cô lập 2 chiều)} & \cmark & \cmark \textbf{(21 luồng)} & \cmark \textbf{(\texttt{splits/*.json})} \\
         \bottomrule
     \end{tabular}%
     }
 \end{table}
 
-Từ bảng đối chiếu trên, có thể rút ra ba khoảng trống nghiên cứu rõ rệt mà đề tài tập trung giải quyết:
+Từ phân tích tổng hợp ở Bảng~\ref{tab:related_works_comparison}, có thể đúc kết ba khoảng trống nghiên cứu rõ nét mà đề tài tập trung giải quyết:
 \begin{enumerate}
-    \item \textbf{Thiếu kịch bản phân hoạch Non-IID chuẩn hóa và định lượng:} Chưa có bộ phân tách cố định tách bạch rõ \textit{Spatial Skew} và \textit{Temporal Shift} kèm thước đo thống kê (Wasserstein Distance) để làm hệ quy chiếu dùng chung trên METR-LA.
-    \item \textbf{Thiếu đối sánh công bằng giữa RNN và GNN trên cùng một hạ tầng FL:} Chưa đánh giá trực diện xem việc cắt ranh giới đồ thị trong học phân tán làm mô hình đồ thị (STGCN) suy giảm khác biệt ra sao so với mô hình thuần chuỗi (GRU, LSTM) khi áp dụng FedAvg và FedProx.
-    \item \textbf{Thiếu góc nhìn công bằng (Fairness) và đa chân trời:} Các nghiên cứu giao thông phân tán chủ yếu báo cáo sai số trung bình toàn mạng, chưa phân tích mức độ thiệt thòi tại nhóm cảm biến biên (\textit{Worst-Decile MAE} và \textit{Fairness Gap}).
+    \item \textbf{Thiếu kịch bản phân hoạch Non-IID cô lập biến số và tái lập được:} Chưa có hệ quy chiếu công khai trên METR-LA tách bạch tường minh giữa \textit{Spatial Skew} (kèm đồ thị con cục bộ) và \textit{Temporal Shift} (giữ đồ thị toàn cục) cùng tệp chỉ số chia cố định và thước đo định lượng Wasserstein-1.
+    \item \textbf{Thiếu đối sánh trực diện giữa họ RNN và GNN trên cùng hạ tầng FL:} Chưa làm rõ câu hỏi liệu mô hình khai thác đồ thị (STGCN) có giữ được ưu thế trước mô hình thuần thời gian (GRU, LSTM) khi ranh giới không gian bị chia cắt, cũng như đánh đổi thực sự của FedProx so với FedAvg dưới từng dạng dị biệt.
+    \item \textbf{Thiếu đánh giá tính công bằng ở cấp độ cảm biến và đa chân trời:} Các công trình hiện tại hầu hết chỉ dừng ở sai số trung bình toàn mạng, bỏ qua mức độ bất bình đẳng tại $10\%$ cảm biến ùn tắc khó dự báo nhất (\textit{Worst-Decile MAE} và \textit{Fairness Gap}).
 \end{enumerate}
 
 \subsection{Kết chương}
-Chương 3 đã điểm qua các hướng nghiên cứu chính từ dự báo giao thông tập trung, học liên bang trên dữ liệu Non-IID và đồ thị, đến các hệ thống dự báo giao thông phân tán và các bộ benchmark hiện hành. Việc xác định ba khoảng trống nghiên cứu cụ thể ở trên tạo nền tảng trực tiếp để nhóm đề xuất kiến trúc hệ thống Benchmark và quy trình đánh giá chuẩn hóa ở Chương 4.
+Chương 3 đã tổng hợp hệ thống các hướng nghiên cứu từ dự báo giao thông tập trung, tối ưu hóa và tính công bằng trong Học liên bang trên dữ liệu Non-IID và đồ thị, các hệ thống FL giao thông giai đoạn 2020--2024 đến các bộ benchmark hiện hành. Ba khoảng trống nghiên cứu được chỉ ra là căn cứ trực tiếp để nhóm đề xuất kiến trúc hệ thống Benchmark chuẩn hóa ở Chương 4.

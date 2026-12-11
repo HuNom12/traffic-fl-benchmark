@@ -1,46 +1,81 @@
 \section{Giới thiệu}
 
 \subsection{Bối cảnh và động cơ của đề tài}
-Sự phát triển nhanh chóng của đô thị hóa đặt ra những thách thức lớn trong bài toán điều phối lưu thông và giảm thiểu ùn tắc tại các thành phố lớn. Trong Hệ thống Giao thông Thông minh (Intelligent Transportation Systems -- ITS), việc dự báo chính xác trạng thái giao thông theo các tầm thời gian khác nhau đóng vai trò nền tảng cho nhiều tác vụ vận hành: dự báo ngắn hạn $15$ phút phục vụ điều khiển đèn tín hiệu thích nghi, tầm $30$ phút hỗ trợ dẫn đường tránh ùn tắc theo thời gian thực, và tầm $60$ phút phục vụ phân luồng chiến lược tại trung tâm điều hành. Các mô hình học sâu trên đồ thị như DCRNN \cite{li2018dcrnn_traffic} và STGCN \cite{yu2018stgcn} đã chứng minh năng lực vượt trội nhờ khai thác đồng thời tính chu kỳ theo thời gian và sự lan truyền không gian trên mạng lưới đường bộ.
+Quá trình đô thị hóa nhanh chóng làm gia tăng mật độ phương tiện trên các trục đường huyết mạch, đặt ra yêu cầu cấp thiết về năng lực giám sát và điều phối lưu thông theo thời gian thực. Trong Hệ thống Giao thông Thông minh (Intelligent Transportation Systems -- ITS), bài toán dự báo trạng thái giao thông đa chân trời giữ vai trò hạt nhân cho nhiều cấp độ ra quyết định: tầm ngắn $15$ phút phục vụ điều khiển chu kỳ đèn tín hiệu thích nghi tại nút giao; tầm trung $30$ phút hỗ trợ hệ thống dẫn đường chủ động tránh điểm nghẽn; và tầm dài $60$ phút làm cơ sở phân luồng chiến lược tại trung tâm điều hành. Nhờ khả năng khai thác đồng thời tính chu kỳ theo thời gian và sự lan truyền dòng xe dọc theo mạng lưới đường bộ, các mô hình học sâu trên đồ thị như DCRNN \cite{li2018dcrnn_traffic} và STGCN \cite{yu2018stgcn} đã xác lập chuẩn mực vượt trội so với các mô hình thống kê hay hồi quy đơn lẻ.
 
-Tuy nhiên, mô hình huấn luyện tập trung (Centralized Learning) truyền thống yêu cầu thu thập toàn bộ dữ liệu thô từ hàng trăm trạm cảm biến về một máy chủ duy nhất. Cách tiếp cận này bộc lộ ba rào cản lớn khi triển khai thực tế: (1) chi phí băng thông truyền tải chuỗi thời gian liên tục là rất cao; (2) độ trễ mạng dễ gây mất mát dữ liệu nhạy cảm theo thời gian; và (3) các rào cản về quyền riêng tư cũng như phân quyền sở hữu dữ liệu giữa các đơn vị quản lý hạ tầng khác nhau.
+Tuy nhiên, mô hình huấn luyện tập trung (Centralized Learning) truyền thống giả định toàn bộ dữ liệu lịch sử từ hàng trăm trạm cảm biến có thể được truyền tải và lưu trữ tại một máy chủ duy nhất. Khi triển khai ở quy mô đô thị thực tế hoặc kết nối vào kiến trúc phân tán dạng \textit{Node-Agent} (nơi mỗi cụm giao lộ hoặc đơn vị hạ tầng đóng vai trò một nút tự trị), cách tiếp cận tập trung bộc lộ ba rào cản lớn:
+\begin{enumerate}
+    \item \textbf{Áp lực băng thông và chi phí truyền tải:} Việc đẩy liên tục chuỗi quan sát độ phân giải cao từ hàng trăm cảm biến về trung tâm tiêu tốn tài nguyên mạng lớn và khó mở rộng khi bổ sung thiết bị biên mới.
+    \item \textbf{Độ trễ và nguy cơ mất gói:} Chuỗi thời gian giao thông nhạy cảm với thứ tự thời gian; nghẽn cổ chai mạng hoặc gián đoạn kết nối dễ làm suy giảm tính toàn vẹn của dữ liệu đầu vào.
+    \item \textbf{Quyền riêng tư và phân quyền dữ liệu:} Hạ tầng giao thông đô thị thường được quản lý bởi nhiều cơ quan, nhà khai thác tuyến cao tốc hoặc đơn vị vận tải khác nhau, làm phát sinh rào cản pháp lý và bảo mật khi gom dữ liệu thô về một điểm.
+\end{enumerate}
 
-Học liên bang (Federated Learning -- FL) \cite{mcmahan2017fedavg} giải quyết các hạn chế trên bằng cách giữ dữ liệu thô tại các nút cục bộ (Client) và chỉ trao đổi tham số mô hình với máy chủ điều phối (Server). Dù vậy, khi áp dụng FL vào dữ liệu giao thông, hệ thống phải đối mặt với \textit{tính dị biệt dữ liệu (Non-IID)} hai chiều đặc trưng: sự khác biệt về dải vận tốc giữa các vùng địa lý (\textit{Spatial Skew}) và sự lệch pha giờ cao điểm giữa các giai đoạn quan sát (\textit{Temporal Shift}). Đồng thời, khi phân chia mạng lưới cảm biến theo khu vực, các cạnh liên kết giữa các vùng bị cắt đứt làm phát sinh hiện tượng \textit{lệch cấu trúc đồ thị (Graph Topology Shift)}. Hiện nay, nhiều công trình FL giao thông sử dụng kịch bản phân chia dữ liệu không thống nhất và chỉ báo cáo sai số trung bình toàn mạng mà bỏ qua tính công bằng giữa các trạm cảm biến \cite{li2020qffl}. Xuất phát từ thực tế đó, việc xây dựng một bộ Benchmark chuẩn hóa, định lượng tường minh mức độ Non-IID và đảm bảo khả năng tái lập $100\%$ là động cơ cốt lõi của đề tài.
+Học liên bang (Federated Learning -- FL) \cite{mcmahan2017fedavg} mang lại một hướng giải quyết tự nhiên bằng cách giữ dữ liệu thô tại chỗ trên từng nút cục bộ (Client) và chỉ trao đổi tham số mô hình với máy chủ tổng hợp (Server). Dù vậy, việc đưa FL vào bài toán dự báo giao thông không gian -- thời gian gặp phải thách thức lớn từ \textit{tính không đồng nhất dữ liệu (Non-IID)} vốn mang bản chất hai chiều \cite{solans2024noniid}. Thứ nhất là \textit{lệch phân phối theo không gian (Spatial Skew)}: các khu vực như cao tốc thông thoáng, nút giao nội đô hay cửa ngõ ùn tắc có dải vận tốc và độ biến động hoàn toàn khác nhau. Thứ hai là \textit{dịch chuyển theo thời gian (Temporal Shift)}: các đơn vị tham gia có thể thu thập dữ liệu tập trung ở các khung giờ lệch pha nhau (như giờ cao điểm so với ban đêm). Đặc biệt, khi mỗi Client chỉ quan sát một vùng địa lý cục bộ, các cạnh kết nối liên vùng bị cắt đứt làm phát sinh hiện tượng \textit{lệch cấu trúc đồ thị (Graph Topology Shift)}, khiến các bộ lọc không gian học được trên đồ thị con không còn tương thích hoàn toàn khi suy luận trên toàn mạng.
 
-\subsection{Mục tiêu}
-Đề tài hướng tới bốn mục tiêu cụ thể và có thể kiểm chứng định lượng như sau:
+Thực tế khảo sát cho thấy nhiều công trình FL giao thông hiện nay tự thiết kế cách phân chia dữ liệu Client không thống nhất (chia ngẫu nhiên đều hoặc tự đặt ngưỡng cụm) và chủ yếu báo cáo sai số trung bình toàn mạng, bỏ qua tính công bằng tại các trạm cảm biến trọng yếu \cite{li2020qffl}. Do đó, trong chuỗi nghiên cứu về kiến trúc Node-Agent và Học liên bang cho ITS, việc xây dựng một bộ Benchmark chuẩn hóa, định lượng tường minh hai chiều Non-IID và đảm bảo khả năng tái lập $100\%$ trở thành nền tảng cần thiết trước khi phát triển các thuật toán FL thích ứng phức tạp hơn.
+
+\subsection{Mục tiêu và câu hỏi nghiên cứu}
+Đề tài hướng tới bốn mục tiêu cụ thể, có khả năng kiểm chứng định lượng thông qua mã nguồn và kết quả thực nghiệm:
 \begin{itemize}
-    \item \textbf{Đặc tả và tiền xử lý dữ liệu chuẩn:} Phân tích sâu tập dữ liệu chuẩn học thuật METR-LA ($207$ cảm biến vòng từ tại Los Angeles, chu kỳ $5$ phút), chuẩn hóa thống nhất biến mục tiêu là vận tốc phương tiện (\textit{Traffic Speed}, đơn vị $\text{mph}$), tách biệt dữ liệu thiếu và giá trị $0$, đồng thời thiết kế quy trình tạo cửa sổ trượt và chuẩn hóa Z-score không rò rỉ dữ liệu theo thời gian.
-    \item \textbf{Mô hình hóa và định lượng kịch bản Non-IID:} Xây dựng thuật toán phân hoạch mạng lưới cảm biến thành $K = 5$ Client độc lập cho hai kịch bản tường minh là \textit{Spatial Skew} (dựa trên phân cụm phổ đồ thị \cite{vonluxburg2007spectral}) và \textit{Temporal Shift}, định lượng mức độ lệch phân phối bằng khoảng cách Wasserstein và đóng gói các chỉ số chia cố định (\texttt{splits/*.json}).
-    \item \textbf{Thực nghiệm đối sánh đa kiến trúc và đa chế độ học:} Triển khai và đánh giá đồng bộ $21$ luồng thực nghiệm trên ba mô hình (\textbf{GRU}, \textbf{LSTM}, \textbf{STGCN}) qua ba chế độ (\textbf{Centralized}, \textbf{Local}, và \textbf{Federated} với hai thuật toán \textbf{FedAvg} \cite{mcmahan2017fedavg} và \textbf{FedProx} \cite{li2020fedprox}) trên cả hai kịch bản Non-IID.
+    \item \textbf{Đặc tả và tiền xử lý dữ liệu chuẩn:} Phân tích sâu tập dữ liệu chuẩn học thuật METR-LA ($207$ cảm biến vòng từ tại Los Angeles, chu kỳ $5$ phút), chuẩn hóa thống nhất biến mục tiêu là vận tốc phương tiện (\textit{Traffic Speed}, đơn vị $\text{mph}$), tách biệt quy ước giữ giá trị $0$ trong tiền xử lý với mặt nạ lọc khi tính metric, đồng thời xây dựng pipeline tạo cửa sổ trượt và chuẩn hóa Z-score không rò rỉ dữ liệu theo thời gian.
+    \item \textbf{Mô hình hóa và định lượng kịch bản Non-IID:} Thiết kế bộ sinh phân hoạch cố định cho $K = 5$ Client độc lập trên hai kịch bản tường minh: \textit{Spatial Skew} (dựa trên K-Means kết hợp $5$ thống kê vận tốc của nút và vector nhúng phổ từ ma trận kề chuẩn hóa \cite{vonluxburg2007spectral}) và \textit{Temporal Shift} (phân tách lệch tỷ lệ giờ cao điểm/thấp điểm), định lượng mức độ lệch phân phối bằng khoảng cách Wasserstein-1 và lưu trữ cố định tại \texttt{splits/*.json}.
+    \item \textbf{Thực nghiệm đối sánh đa kiến trúc và đa chế độ học:} Triển khai và đánh giá đồng bộ $21$ luồng thực nghiệm trên ba mô hình nền tảng (\textbf{GRU}, \textbf{LSTM}, \textbf{STGCN}) qua ba chế độ học (\textbf{Centralized}, \textbf{Local}, và \textbf{Federated} với hai thuật toán \textbf{FedAvg} \cite{mcmahan2017fedavg} và \textbf{FedProx} \cite{li2020fedprox}) trên cả hai kịch bản Non-IID.
     \item \textbf{Xây dựng khung đánh giá 3 chiều và bộ công cụ tái lập:} Đánh giá toàn diện trên ba trục gồm độ chính xác vật lý (Masked MAE, RMSE, MAPE), hiệu năng đa chân trời ($15$, $30$, $60$ phút) và tính công bằng toàn mạng (Worst-Node MAE, Worst-Decile MAE, Fairness Gap); đóng gói toàn bộ quy trình từ cấu hình YAML, huấn luyện đến tự động xuất báo cáo và biểu đồ khoa học.
 \end{itemize}
 
-\subsection{Phạm vi và giả định nghiên cứu}
-Về mặt dữ liệu và mô hình, đề tài tập trung vào bài toán dự báo ngắn hạn sử dụng cửa sổ lịch sử $12$ bước ($60$ phút) để dự báo $12$ bước tương lai ($60$ phút) trên biến vận tốc giao thông của tập METR-LA trong giai đoạn $4$ tháng quan sát. Hệ thống mô phỏng quá trình học phân tán với $5$ Client tham gia đầy đủ ở mỗi vòng giao tiếp.
+Để dẫn dắt quá trình thiết kế và phân tích thực nghiệm ở các chương sau, đề tài đặt ra bốn câu hỏi nghiên cứu trọng tâm:
+\begin{enumerate}
+    \item \textbf{RQ1 (Vai trò của cấu trúc đồ thị):} Mô hình không gian -- thời gian (STGCN) cải thiện hiệu năng đa chân trời ($15$, $30$, $60$ phút) như thế nào so với các mô hình thuần chuỗi thời gian (GRU, LSTM) trong môi trường tập trung và phân tán?
+    \item \textbf{RQ2 (Tác động bất đối xứng của Non-IID):} Kịch bản \textit{Spatial Skew} (kèm cắt đồ thị con cục bộ) và \textit{Temporal Shift} (giữ đồ thị toàn cục) gây suy giảm độ chính xác khác biệt ra sao lên từng họ kiến trúc?
+    \item \textbf{RQ3 (Hiệu quả và đánh đổi của FedProx):} Số hạng ràng buộc khoảng cách trong FedProx có giúp ổn định hội tụ và cải thiện hiệu năng so với FedAvg trong mọi kịch bản Non-IID hay tồn tại sự đánh đổi giữa sai số trung bình và sai số đuôi?
+    \item \textbf{RQ4 (Tính công bằng giữa các nút cảm biến):} Các chỉ số trung bình toàn mạng có che khuất sự suy giảm nghiêm trọng tại các nút ùn tắc phức tạp không, và phân phối sai số giữa $207$ cảm biến biến đổi thế nào qua các chế độ học?
+\end{enumerate}
 
-Về mặt thuật toán, đề tài giới hạn trong việc đối sánh các mô hình nền tảng đại diện cho hai nhóm kiến trúc (thuần chuỗi thời gian gồm GRU, LSTM và đồ thị không--thời gian gồm STGCN) cùng hai thuật toán tổng hợp kinh điển (FedAvg, FedProx). Các yếu tố ngoại sinh như điều kiện thời tiết, tai nạn đột xuất, cũng như các kỹ thuật mở rộng về nén truyền thông (Communication Compression), bảo mật vi sai riêng tư (Differential Privacy) hoặc cá nhân hóa mô hình (Personalized FL) được đặt ngoài phạm vi của Đồ án Chuyên ngành và sẽ là định hướng cho giai đoạn Đồ án Tốt nghiệp.
+\subsection{Phạm vi, giả định nghiên cứu và phân kỳ hai giai đoạn}
+Về mặt dữ liệu và mô hình, đồ án tập trung vào bài toán dự báo ngắn hạn sử dụng cửa sổ lịch sử $12$ bước ($60$ phút) để dự báo $12$ bước tương lai ($60$ phút) trên biến vận tốc giao thông của tập METR-LA trong giai đoạn $4$ tháng quan sát ($01/03/2012$ -- $30/06/2012$). Hệ thống mô phỏng học liên bang đồng bộ với $K = 5$ Client tham gia đầy đủ ở mỗi vòng giao tiếp, không xét mất gói mạng hay rớt nút động. Các yếu tố ngoại sinh như điều kiện thời tiết, tai nạn giao thông hoặc thông tin bản đồ đa phương thức nằm ngoài phạm vi của tập dữ liệu được chọn.
+
+Về mặt lộ trình nghiên cứu tổng thể, đề tài được hoạch định rõ ranh giới giữa Giai đoạn 1 (Đồ án Chuyên ngành -- ĐACN) và Giai đoạn 2 (Đồ án Tốt nghiệp -- ĐATN) như trình bày ở Bảng~\ref{tab:scope_phase1_phase2}. Trọng tâm của ĐACN hiện tại là thiết lập đường cơ sở chuẩn mực, tái lập được trên bộ dữ liệu cốt lõi METR-LA; trong khi các mở rộng về đa bộ dữ liệu, phân tích thống kê đa seed và kịch bản phức hợp được chuyển tiếp có hệ thống sang ĐATN.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Phân tách phạm vi thực hiện giữa Giai đoạn 1 (ĐACN) và Giai đoạn 2 (ĐATN).}
+    \label{tab:scope_phase1_phase2}
+    \resizebox{\textwidth}{!}{%
+    \begin{tabular}{lll}
+        \toprule
+        \textbf{Khía cạnh} & \textbf{Giai đoạn 1 (Đồ án Chuyên ngành)} & \textbf{Giai đoạn 2 (Đồ án Tốt nghiệp)} \\
+        \midrule
+        Tập dữ liệu & METR-LA ($207$ nút, $4$ tháng, chuẩn Parquet) & Mở rộng thêm tập thứ hai (PEMS-BAY / PeMS04) \\
+        Kịch bản phân tán & Spatial Skew ($K=5$) và Temporal Shift ($K=5$) & Bổ sung IID phân tán, Quantity Skew và đa mức $K$ \\
+        Mô hình & $3$ baseline: GRU, LSTM, STGCN & Bổ sung các biến thể đồ thị/chú ý hoặc cơ chế FL mới \\
+        Thuật toán FL & FedAvg và FedProx ($\mu = 0.01$) & Khảo sát độ nhạy $\mu$, Personalized FL / Adaptive FL \\
+        Độ lặp thực nghiệm & Cố định \texttt{seed=42} cho $21$ luồng (tái lập $100\%$) & Đa seed ($3$--$5$ seeds), báo cáo $\text{mean} \pm \text{std}$ và CI \\
+        Khung đánh giá & Global Test (MAE, RMSE, MAPE), Horizon, Fairness & Bổ sung Communication Cost (Bytes) và Local Evaluation \\
+        \bottomrule
+    \end{tabular}%
+    }
+\end{table}
 
 \subsection{Ý nghĩa và đóng góp chính}
 \subsubsection{Ý nghĩa thực tiễn}
-Kết quả của đề tài cung cấp một môi trường kiểm thử (\textit{testbed}) hoàn chỉnh, sẵn sàng tái lập cho các kỹ sư và nhà phát triển hệ thống ITS. Thông qua hệ thống cấu hình tập trung, bộ kịch bản chia dữ liệu cố định và pipeline xuất báo cáo tự động, người dùng có thể trực tiếp đo lường mức độ suy giảm hiệu năng và tính công bằng của các mô hình dự báo mới trước khi triển khai thực tế lên hạ tầng tính toán biên (Edge/RSU).
+Sản phẩm của đề tài cung cấp một môi trường kiểm thử (\textit{testbed}) độc lập, có cấu trúc mô-đun rõ ràng và sẵn sàng tích hợp cho các kỹ sư phát triển hệ thống ITS. Thông qua hệ thống cấu hình YAML tập trung, các tệp chỉ số phân hoạch cố định và pipeline tự động tổng hợp bảng biểu/đồ thị, người nghiên cứu có thể đo lường nhanh tác động của dữ liệu Non-IID và kiểm chứng tính công bằng của các thuật toán dự báo mới trước khi triển khai lên hạ tầng thiết bị biên hoặc bộ điều khiển giao lộ (Node-Agent / RSU).
 
 \subsubsection{Ý nghĩa khoa học}
-Đề tài mang lại ba đóng góp học thuật rõ nét trong chuỗi nghiên cứu hệ thống giao thông phân tán:
+Đề tài mang lại ba đóng góp học thuật chính trong lĩnh vực học liên bang cho dữ liệu chuỗi thời gian không gian -- thời gian:
 \begin{enumerate}
-    \item Định lượng rõ sự đánh đổi của việc bảo vệ quyền riêng tư (\textit{Aggregation Penalty}) giữa học tập trung, học cục bộ độc lập và học liên bang trên dữ liệu giao thông thực tế.
-    \item Phân tích thực nghiệm và lý giải cơ chế \textit{Graph Spectral/Topology Shift} xảy ra trên mạng nơ-ron đồ thị (STGCN) khi ranh giới không gian bị chia cắt thành các đồ thị con độc lập.
-    \item Chứng minh vai trò của số hạng ràng buộc khoảng cách trong thuật toán FedProx đối với việc giảm trôi dạt mô hình cục bộ (\textit{Client Drift}), hạ thấp sai số tại nhóm $10\%$ cảm biến khó dự báo nhất (\textit{Worst-Decile MAE}) và thu hẹp khoảng cách công bằng toàn mạng.
+    \item \textbf{Chuẩn hóa hệ quy chiếu và định lượng mức độ dị biệt:} Thiết lập quy trình tiền xử lý không rò rỉ dữ liệu kết hợp phân hoạch cố định cho \textit{Spatial Skew} và \textit{Temporal Shift} trên METR-LA, định lượng độ lệch giữa các Client thông qua khoảng cách Wasserstein-1 và các chỉ số thống kê phân phối.
+    \item \textbf{Phân tích cơ chế Graph Topology Shift giữa mô hình RNN và GNN:} Thực nghiệm đối chiếu cho thấy trong môi trường học tập trung, STGCN vượt trội GRU và LSTM; nhưng khi ranh giới không gian bị chia cắt thành các đồ thị con cục bộ (\textit{Spatial Skew}), sự bất tương thích giữa bộ lọc đồ thị huấn luyện cục bộ và đồ thị kiểm thử toàn cục làm suy giảm nghiêm trọng ưu thế của STGCN, ngược lại kịch bản \textit{Temporal Shift} bảo toàn toàn bộ ma trận kề nên cho kết quả tiệm cận học tập trung.
+    \item \textbf{Làm rõ vai trò và sự đánh đổi của ràng buộc Proximal (FedProx):} Thực nghiệm chứng minh FedProx giúp cải thiện sai số trung bình MAE dưới dị biệt không gian mạnh (đặc biệt rõ rệt với LSTM), song đối với STGCN lại bộc lộ sự đánh đổi giữa độ chính xác trung bình toàn mạng và sai số tại nhóm nút cực trị/ùn tắc (RMSE, MAPE và Worst-Node MAE), đồng thời không tạo lợi thế so với FedAvg khi mức độ dị biệt không gian thấp như ở \textit{Temporal Shift}.
 \end{enumerate}
 
 \subsection{Cấu trúc báo cáo}
 Phần còn lại của báo cáo được tổ chức thành bảy chương tiếp theo như sau:
 \begin{itemize}
-    \item \textbf{Chương 2 -- Kiến thức và công nghệ nền tảng:} Trình bày cơ sở toán học của bài toán dự báo trên đồ thị, kiến trúc GRU, LSTM, STGCN, thuật toán FedAvg, FedProx, phương pháp phân tích Non-IID và hệ chỉ số đánh giá.
-    \item \textbf{Chương 3 -- Công trình liên quan:} Khảo sát các nghiên cứu về dự báo giao thông tập trung, học liên bang dưới dữ liệu Non-IID và đồ thị, các bộ benchmark hiện có và tổng hợp khoảng trống nghiên cứu.
+    \item \textbf{Chương 2 -- Kiến thức và công nghệ nền tảng:} Trình bày cơ sở toán học của bài toán dự báo trên đồ thị, kiến trúc GRU, LSTM, STGCN, thuật toán FedAvg, FedProx, phân loại Non-IID, khung chỉ số đánh giá và đặc tả chi tiết bộ dữ liệu METR-LA.
+    \item \textbf{Chương 3 -- Công trình liên quan:} Khảo sát các nghiên cứu về dự báo giao thông tập trung, học liên bang dưới dữ liệu Non-IID và đồ thị (bao gồm các công trình cập nhật giai đoạn 2023--2024), các bộ benchmark hiện có và tổng hợp ba khoảng trống nghiên cứu.
     \item \textbf{Chương 4 -- Hệ thống đề xuất:} Trình bày kiến trúc tổng thể của hệ thống Benchmark, đặc tả yêu cầu chức năng, phi chức năng và yêu cầu xử lý dữ liệu.
     \item \textbf{Chương 5 -- Phân tích và thiết kế:} Mô tả thiết kế chi tiết các mô-đun tiền xử lý, phân hoạch Non-IID, giao diện mô hình độc lập số nút và cơ chế tổng hợp liên bang.
     \item \textbf{Chương 6 -- Hiện thực và kiểm thử:} Trình bày tổ chức mã nguồn, cấu hình thực nghiệm $21$ luồng huấn luyện và kết quả kiểm thử đơn vị từng thành phần.
-    \item \textbf{Chương 7 -- Đánh giá hệ thống:} Phân tích chuyên sâu kết quả thực nghiệm đa chân trời, đường cong hội tụ, tính công bằng theo nút và các phát hiện khoa học rút ra.
-    \item \textbf{Chương 8 -- Tổng kết:} Tổng hợp các kết quả đạt được, nhìn nhận những mặt còn hạn chế và đề xuất hướng phát triển cho giai đoạn tiếp theo.
+    \item \textbf{Chương 7 -- Đánh giá hệ thống:} Phân tích chuyên sâu kết quả thực nghiệm đa chân trời, đường cong hội tụ, tính công bằng theo nút và trả lời bốn câu hỏi nghiên cứu RQ1--RQ4.
+    \item \textbf{Chương 8 -- Tổng kết:} Tổng hợp các kết quả đạt được, nhìn nhận thẳng thắn các giới hạn hiện tại và đề xuất kế hoạch chi tiết cho giai đoạn Đồ án Tốt nghiệp.
 \end{itemize}
