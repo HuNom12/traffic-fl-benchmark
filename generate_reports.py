@@ -616,7 +616,7 @@ def plot_model_comparison(summary_df: pd.DataFrame, report_dir: str):
 
     ax.set_title("So Sánh Hiệu Năng Dự Báo (MAE - mph) Giữa STGCN, GRU và LSTM", fontsize=13, fontweight="bold", pad=12)
     ax.set_xticks(x_indices)
-    ax.set_xticklabels([c[0] for c in cases], fontsize=11, fontweight="bold")
+    ax.set_xticklabels([c[0] for c in cases], fontsize=9, fontweight="bold")
     ax.set_ylabel("Test MAE (mph - càng thấp càng tốt)", fontsize=11)
     ax.set_ylim(0, max(summary_df["test_mae"].astype(float)) * 1.15)
     ax.grid(True, linestyle="--", alpha=0.5, axis="y")
