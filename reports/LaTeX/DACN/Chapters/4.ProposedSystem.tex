@@ -714,13 +714,14 @@ Việc dùng chung quy trình đánh giá giúp hạn chế trường hợp mộ
 
 \textbf{Mean Absolute Error (MAE)}
 
-MAE đo sai số tuyệt đối trung bình giữa giá trị thực tế và giá trị dự báo:
+MAE đo sai số tuyệt đối trung bình giữa giá trị thực tế và giá trị dự báo trên tập quan sát hợp lệ $M=\{(t,v)\mid y_{t,v}>0,\ y_{t,v}\text{ và }\hat{y}_{t,v}\text{ hữu hạn}\}$:
 
 \[
-    MAE =
-    \frac{1}{M}
-    \sum_{i=1}^{M}
-    |y_i-\hat{y}_i|
+    \text{MAE}
+    =
+    \frac{1}{|M|}
+    \sum_{(t,v)\in M}
+    |y_{t,v}-\hat{y}_{t,v}| \quad (\text{mph})
 \]
 
 Trong đó $y_i$ là giá trị thực tế, $\hat{y}_i$ là giá trị dự báo và $M$ là số lượng quan sát hợp lệ.
@@ -734,10 +735,10 @@ RMSE được tính bằng căn bậc hai của sai số bình phương trung b�
 \[
     RMSE =
     \sqrt{
-        \frac{1}{M}
-        \sum_{i=1}^{M}
-        (y_i-\hat{y}_i)^2
-    }
+            \frac{1}{|M|}
+            \sum_{(t,v)\in M}
+            (y_{t,v}-\hat{y}_{t,v})^2
+        } \quad (\text{mph})
 \]
 
 Do sai số được bình phương trước khi lấy trung bình, RMSE nhạy hơn với các sai lệch có giá trị lớn. Chỉ số này bổ sung thông tin cho MAE khi đánh giá những trường hợp mô hình dự báo sai đáng kể.
@@ -748,11 +749,12 @@ MAPE đo sai số tuyệt đối dưới dạng tỷ lệ phần trăm:
 
 \[
     MAPE =
-    \frac{100\%}{M}
-    \sum_{i=1}^{M}
+    \frac{1}{|M|}
+    \sum_{(t,v)\in M}
     \left|
-        \frac{y_i-\hat{y}_i}{y_i}
+    \frac{y_{t,v}-\hat{y}_{t,v}}{y_{t,v}}
     \right|
+    \times 100\%
 \]
 
 Do phép chia cho giá trị thực tế, MAPE không xác định khi $y_i=0$. Vì vậy, hệ thống phải áp dụng cùng một quy tắc masking cho các quan sát có giá trị mục tiêu bằng 0 hoặc không hợp lệ. Số lượng quan sát hợp lệ được sử dụng trong phép tính cũng cần được kiểm soát để tránh so sánh các kết quả dựa trên những tập quan sát khác nhau.
@@ -798,13 +800,14 @@ Trong đó $S_{10}$ là nhóm cảm biến thuộc 10\% có sai số cao nhất.
 
 \textbf{Fairness Gap}
 
-Fairness Gap đo độ chênh lệch giữa nhóm cảm biến có sai số cao và sai số thấp. Một cách xác định có thể sử dụng trong hệ thống là:
+Fairness Gap đo độ chênh lệch tương đối giữa nhóm cảm biến có sai số cao và sai số thấp, đồng nhất với công thức ở Chương~2:
 
 \[
-    FG =
-    MAE_{\text{worst-decile}}
-    -
-    MAE_{\text{best-decile}}
+    \text{Fairness Gap}
+    =
+    \frac{MAE_{\text{worst-decile}}}
+         {MAE_{\text{best-decile}}+\varepsilon},
+    \qquad \varepsilon=10^{-6}
 \]
 
 Trong đó $MAE_{\text{best-decile}}$ là MAE trung bình của nhóm 10\% cảm biến có sai số thấp nhất.
