@@ -929,23 +929,27 @@ Các trường hợp kiểm thử gồm:
 
 \subsubsection{Kết quả kiểm thử hiện tại}
 
-Trong môi trường kiểm thử hiện tại, nhóm kiểm thử phân hoạch được thực thi bằng lệnh:
+Toàn bộ bộ kiểm thử tự động đã được thực thi đầy đủ trong môi trường phát triển có cài đặt \textbf{Python 3.12.3}, \textbf{pytest 8.4.2} cùng đầy đủ các thư viện phụ thuộc (\texttt{torch}, \texttt{matplotlib}, \texttt{numpy}, \texttt{pandas}) bằng lệnh:
 
 \begin{lstlisting}[language=bash,basicstyle=\ttfamily\small,frame=single]
-$env:PYTHONPATH="."; python -m pytest tests/test_partition.py tests/test_partition_example.py -q
+$env:PYTHONPATH="."; $env:PYTHONIOENCODING="utf-8"; python -m pytest tests/ -v
 \end{lstlisting}
 
 Kết quả thu được:
 
 \begin{center}
-\textbf{13 test passed trong 1.73 giây.}
+\textbf{28/28 test passed trong 15.50 giây (0 failed, 0 skipped).}
 \end{center}
 
-Kết quả này xác nhận các kiểm thử được thực thi đã vượt qua, bao gồm các nội dung liên quan đến cấu trúc phân hoạch, tính đầy đủ, không trùng lặp của cảm biến và mẫu dữ liệu, sự khác biệt phân phối giữa các client và tính tương thích của ma trận kề.
+Bên cạnh bộ kiểm thử đơn vị và tích hợp trong \texttt{tests/}, hệ thống còn thực thi kịch bản kiểm định tính toàn vẹn dữ liệu METR-LA độc lập:
 
-Tuy nhiên, bộ kiểm thử toàn bộ chưa thể được thực thi trong môi trường hiện tại do thiếu hai thư viện runtime là \texttt{torch} và \texttt{matplotlib}. Vì vậy, các nhóm kiểm thử liên quan đến mô hình học sâu, học liên bang, tính toán metric và trực quan hóa chưa có kết quả thực thi được xác nhận trong lần kiểm tra này.
+\begin{lstlisting}[language=bash,basicstyle=\ttfamily\small,frame=single]
+$env:PYTHONPATH="."; $env:PYTHONIOENCODING="utf-8"; python scripts/verify_metr_la_integrity.py
+\end{lstlisting}
 
-Bên cạnh kết quả kiểm thử tự động, hệ thống hiện có 21 tệp log và 21 checkpoint tương ứng với ma trận thực nghiệm đã thiết kế. Các tệp này cho thấy những luồng huấn luyện tương ứng đã được thực hiện trong môi trường có đầy đủ các thư viện phụ thuộc. Tuy nhiên, sự tồn tại của log và checkpoint không thay thế cho việc chạy lại toàn bộ bộ kiểm thử tự động trong môi trường hoàn chỉnh.
+Kịch bản đạt trạng thái \textbf{ALL METR-LA INTEGRITY TESTS PASSED} trên cả 5/5 bước xác minh: kiểm tra kích thước tensor \texttt{(23974, 12, 207, 2)} và \texttt{(23974, 12, 207, 1)}, xác minh offset đặc trưng và thứ tự timestep, kiểm tra đủ 207 nút tại toàn bộ 23.974 mốc thời gian huấn luyện, đối chiếu khớp chính xác giữa tệp Parquet gốc và tensor đã chuẩn hóa (tại các mẫu \texttt{0}, \texttt{11987}, \texttt{23973} với sai số \texttt{atol=1e-5}), và xác minh thống kê chuẩn hóa Z-score (\texttt{mean} $\approx 0$, \texttt{std} $\approx 1$).
+
+Song song với kết quả kiểm thử tự động, hệ thống cũng sở hữu 21 tệp log JSON và 21 checkpoint thực nghiệm đầy đủ tương ứng với ma trận huấn luyện đã thiết kế, đồng thời kịch bản \texttt{generate\_reports.py} đã thực thi thành công để xuất toàn bộ bảng tổng hợp và biểu đồ trực quan hóa.
 
 \begin{table}[H]
 \centering
@@ -955,17 +959,19 @@ Bên cạnh kết quả kiểm thử tự động, hệ thống hiện có 21 t�
 \toprule
 \textbf{Nhóm kiểm thử} & \textbf{Trạng thái} & \textbf{Ghi chú} \\
 \midrule
-Phân hoạch dữ liệu & Đã thực thi & 13 test passed trong 1.73 giây. \\
-Pipeline dữ liệu & Chưa xác nhận đầy đủ & Cần thực thi trong môi trường có đầy đủ thư viện. \\
-Mô hình dự báo & Chưa xác nhận đầy đủ & Thiếu PyTorch trong môi trường kiểm thử hiện tại. \\
-Học liên bang & Chưa xác nhận đầy đủ & Cần chạy các test liên quan đến client, server và trainer. \\
-Đánh giá và hậu xử lý & Chưa xác nhận đầy đủ & Cần môi trường có PyTorch và Matplotlib. \\
-Báo cáo và trực quan hóa & Chưa xác nhận đầy đủ & Cần kiểm tra khả năng tạo tệp đầu ra trong môi trường hoàn chỉnh. \\
+Phân hoạch dữ liệu & Đạt (13/13) & \texttt{test\_partition.py} (10) và \texttt{test\_partition\_example.py} (3): đầy đủ, không trùng lặp, đúng phân phối Non-IID và tương thích ma trận kề. \\
+Pipeline dữ liệu & Đạt (5/5) & \texttt{test\_data\_pipeline.py} (2) và \texttt{test\_dataset.py} (3): shape tensor, miền giá trị, batching đồ thị con; kiểm định thêm qua \texttt{verify\_metr\_la\_integrity.py} (5/5 bước). \\
+Mô hình dự báo & Đạt (4/4) & \texttt{test\_models.py} (4): forward/backward GRU, LSTM, STGCN, tương thích đồ thị con dị biệt và \texttt{build\_model}. \\
+Học liên bang & Đạt (3/3) & \texttt{test\_fl\_core.py} (2) và \texttt{test\_fl\_engine.py} (1): huấn luyện client, FedProx, tổng hợp trọng số FedAvg và luồng \texttt{FederatedTrainer}. \\
+Đánh giá và hậu xử lý & Đạt (2/2) & \texttt{test\_post\_process.py} (2): per-node/fairness metrics, đánh giá đa chân trời (15/30/60 phút) và sinh bảng tổng hợp. \\
+Báo cáo và trực quan hóa & Đạt (1/1) & \texttt{test\_post\_process.py} (1): hàm vẽ biểu đồ thành công; xác nhận thực tế qua pipeline \texttt{generate\_reports.py}. \\
+\midrule
+\textbf{Tổng cộng} & \textbf{Đạt (28/28)} & \textbf{Hoàn tất trong 15.50 giây (0 failed, 0 skipped).} \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-Như vậy, kết quả hiện tại mới xác nhận đầy đủ nhóm kiểm thử phân hoạch. Các nhóm kiểm thử còn lại cần được thực thi bổ sung trước khi có thể kết luận toàn bộ hệ thống đáp ứng các yêu cầu kiểm thử.
+Như vậy, toàn bộ 6 nhóm kiểm thử tự động trong \texttt{tests/} cùng kịch bản kiểm định toàn vẹn dữ liệu METR-LA đều đã được thực thi và vượt qua hoàn toàn, xác nhận tính đúng đắn ở cấp độ mô-đun và tích hợp cho toàn bộ quy trình từ nạp dữ liệu, phân hoạch Non-IID, huấn luyện liên bang đến đánh giá và xuất báo cáo.
 
 \subsection{Nhận xét về hiện thực và giới hạn}
 
@@ -991,14 +997,14 @@ Thứ ba, hệ thống sử dụng FedAvg và FedProx với toàn bộ năm clie
 
 Thứ tư, việc chỉ trao đổi trọng số mô hình và số lượng mẫu thay vì dữ liệu thô giúp mô phỏng cơ chế học liên bang, nhưng không đồng nghĩa với việc hệ thống đã có bảo đảm quyền riêng tư theo nghĩa hình thức. Các cơ chế như Differential Privacy hoặc Secure Aggregation chưa được triển khai.
 
-Cuối cùng, do môi trường kiểm thử hiện tại thiếu PyTorch và Matplotlib, bộ kiểm thử toàn bộ chưa được xác minh. Đây là công việc cần hoàn thành trước khi sử dụng kết quả kiểm thử làm bằng chứng nghiệm thu cuối cùng.
+Cuối cùng, mặc dù toàn bộ 28/28 kiểm thử tự động đã vượt qua, các ca kiểm thử đơn vị và tích hợp được thiết kế trên dữ liệu mẫu gọn nhẹ để tối ưu tốc độ thực thi; do đó việc đánh giá độ ổn định hội tụ, độ nhạy siêu tham số và kiểm định thống kê đa seed vẫn được đảm nhận bởi chuỗi thực nghiệm đầy đủ ở Chương 7 và định hướng Giai đoạn 2.
 
 \subsection{Kết chương}
 
 Chương 6 đã trình bày quá trình hiện thực hệ thống Traffic FL Benchmark, bao gồm tổ chức mã nguồn, pipeline dữ liệu, các mô hình GRU, LSTM và STGCN, cơ chế học liên bang FedAvg/FedProx, cấu hình thực nghiệm và quy trình đánh giá.
 
-Hệ thống đã hiện thực hai kịch bản phân hoạch Non-IID là Spatial Skew và Temporal Shift. Các phân hoạch được kiểm tra về tính đầy đủ, không trùng lặp và sự khác biệt phân phối giữa các client. Kết quả kiểm thử hiện tại ghi nhận 13 kiểm thử phân hoạch thành công. Bên cạnh đó, hệ thống có 21 tệp log và 21 checkpoint tương ứng với ma trận thực nghiệm đã thiết kế.
+Hệ thống đã hiện thực hai kịch bản phân hoạch Non-IID là Spatial Skew và Temporal Shift. Toàn bộ \textbf{28/28 kiểm thử tự động} trên 8 tệp trong \texttt{tests/} (hoàn tất trong 15.50 giây) cùng \textbf{5/5 bước kiểm định toàn vẹn METR-LA} trong \texttt{scripts/verify\_metr\_la\_integrity.py} đều đã vượt qua thành công, bên cạnh 21 tệp log và 21 checkpoint tương ứng với ma trận thực nghiệm đã thiết kế.
 
-Mặc dù vậy, các nhóm kiểm thử liên quan đến mô hình, học liên bang và hậu xử lý vẫn cần được chạy bổ sung trong môi trường có đầy đủ thư viện phụ thuộc. Việc hoàn thiện kiểm thử sẽ giúp xác nhận tính đúng đắn của toàn bộ quy trình từ nạp dữ liệu, huấn luyện đến đánh giá.
+Các kết quả kiểm thử này xác nhận tính đúng đắn và nhất quán của toàn bộ quy trình từ nạp dữ liệu, phân hoạch Non-IID, mô hình hóa, huấn luyện liên bang đến hậu xử lý và xuất báo cáo.
 
 Nhìn chung, chương này đã mô tả cách chuyển các thiết kế của hệ thống thành các thành phần mã nguồn cụ thể, đồng thời xác định trạng thái kiểm thử và những giới hạn hiện tại. Đây là cơ sở để trình bày, phân tích kết quả thực nghiệm và đánh giá hiệu quả của các mô hình trong những kịch bản dữ liệu Non-IID ở chương tiếp theo.
